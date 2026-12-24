@@ -49,6 +49,38 @@ dotnet run --project src/BatchGame.App -- replay-client match.client.bgj # rewat
 dotnet test
 ```
 
+## C++ port (`cpp/`)
+
+The same architecture in C++20, with the simulation written as templates over its scalar type.
+The game ships with `Fixed<12>` (20.12 fixed point in an `int32`) and **no floating point anywhere
+in the simulation**. The tests also instantiate everything with `float`.
+
+- `bg::Fixed<F>` and `bg::FixedWide<F>`: squared lengths and distances use the 64-bit wide type,
+  because 960² already overflows 20.12. Overflow and division by zero throw in debug builds.
+  `ScalarOps<S>` holds the few operations that differ per type: `sqrt`, quarter-pixel snapping,
+  wire quantization, and conversion to float for rendering only.
+- `ShooterSimulation<S>`, `stepPlayer<S>`, `ShooterSnapshot<S>`, `ShooterClientGame<S>` and `BotInput<S>`
+  are all templated. Prediction runs in `S`, so the client predicts with exactly the server's integer math.
+- Every gameplay test runs on both `Fixed12` and `float` (`TEST_CASE_TEMPLATE`), and `test_cross.cpp`
+  runs identical sessions on both and compares them: movement within 1 px, identical kills,
+  distinct state hashes.
+- `cmake/DeterminismLint.cmake` (a CTest test) fails the build if engine or simulation files mention
+  `float`, `double`, clocks or `rand`. It replaces the .NET banned-API analyzer.
+- SDL2 2.30.9 and doctest are downloaded at configure time. SDL stays private to `bg_platform_sdl`.
+  The window paces itself to the display's refresh rate instead of relying on SDL vsync, which
+  behaved differently on every Windows backend.
+
+```sh
+cmake -S cpp -B cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build cpp/build
+ctest --test-dir cpp/build --output-on-failure
+cpp/build/batchgame host --bots 3                       # same modes and flags as the .NET app
+cpp/build/batchgame host --bots 3 --record match
+cpp/build/batchgame replay-server match.server.bgj
+```
+
+Tested with MinGW-w64 GCC 12.2 (everything) and MSVC 19.52 (engine, game and tests).
+
 ## Known simplifications
 
 - Each server tick consumes one command per player and repeats the last one when none has arrived.

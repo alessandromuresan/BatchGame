@@ -1,0 +1,89 @@
+cmake_minimum_required(VERSION 3.24)
+project(BatchGame LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(BATCHGAME_BUILD_APP "Build the SDL2 executable (downloads SDL2)" ON)
+option(BATCHGAME_BUILD_TESTS "Build the tests (downloads doctest)" ON)
+
+include(FetchContent)
+
+function(batchgame_warnings target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /permissive-)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wdouble-promotion -Wshadow)
+  endif()
+endfunction()
+
+# ---- engine: ledger, journal, generic client/server, interfaces (no OS, no SDL) -----------
+add_library(bg_engine engine/src/ledger.cpp engine/src/net.cpp)
+target_include_directories(bg_engine PUBLIC engine/include)
+batchgame_warnings(bg_engine)
+
+# ---- shooter: the game (templated on the simulation scalar) --------------------------------
+add_library(bg_shooter shooter/src/mapper.cpp)
+target_include_directories(bg_shooter PUBLIC shooter/include)
+target_link_libraries(bg_shooter PUBLIC bg_engine)
+batchgame_warnings(bg_shooter)
+
+# ---- OS platform: clock and UDP -------------------------------------------------------------
+add_library(bg_platform_os platform_os/src/os_platform.cpp)
+target_include_directories(bg_platform_os PUBLIC platform_os/include)
+target_link_libraries(bg_platform_os PUBLIC bg_engine)
+if(WIN32)
+  target_link_libraries(bg_platform_os PRIVATE ws2_32)
+endif()
+batchgame_warnings(bg_platform_os)
+
+# ---- SDL platform and the executable --------------------------------------------------------
+if(BATCHGAME_BUILD_APP)
+  set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+  set(SDL_STATIC ON CACHE BOOL "" FORCE)
+  set(SDL_TEST OFF CACHE BOOL "" FORCE)
+  set(SDL2_DISABLE_SDL2MAIN ON CACHE BOOL "" FORCE)
+  FetchContent_Declare(SDL2
+    URL https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/SDL2-2.30.9.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(SDL2)
+
+  add_library(bg_platform_sdl platform_sdl/src/sdl_platform.cpp platform_sdl/src/png_writer.cpp)
+  target_include_directories(bg_platform_sdl PUBLIC platform_sdl/include)
+  # PRIVATE: nothing outside this library can include SDL headers.
+  target_link_libraries(bg_platform_sdl PUBLIC bg_engine PRIVATE SDL2::SDL2-static)
+  batchgame_warnings(bg_platform_sdl)
+
+  add_executable(batchgame app/main.cpp)
+  target_link_libraries(batchgame PRIVATE bg_shooter bg_platform_os bg_platform_sdl)
+  if(MINGW)
+    target_link_options(batchgame PRIVATE -static) # runs without the MinGW runtime on PATH
+  endif()
+  batchgame_warnings(batchgame)
+endif()
+
+# ---- tests ----------------------------------------------------------------------------------
+if(BATCHGAME_BUILD_TESTS)
+  enable_testing()
+  # Header only: SOURCE_SUBDIR points nowhere so doctest's own (CMake < 3.5) script is never run.
+  FetchContent_Declare(doctest
+    URL https://github.com/doctest/doctest/archive/refs/tags/v2.4.11.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR header-only)
+  FetchContent_MakeAvailable(doctest)
+  add_library(doctest_header INTERFACE)
+  target_include_directories(doctest_header SYSTEM INTERFACE ${doctest_SOURCE_DIR})
+  add_library(doctest::doctest ALIAS doctest_header)
+
+  add_executable(bg_tests tests/test_main.cpp tests/test_fixed.cpp tests/test_ledger.cpp tests/test_gameplay.cpp tests/test_cross.cpp)
+  target_link_libraries(bg_tests PRIVATE bg_shooter doctest::doctest)
+  if(MINGW)
+    target_link_options(bg_tests PRIVATE -static)
+  endif()
+  batchgame_warnings(bg_tests)
+  add_test(NAME bg_tests COMMAND bg_tests)
+
+  # The C++ stand-in for the .NET banned-API analyzer.
+  add_test(NAME determinism_lint COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/DeterminismLint.cmake)
+endif()

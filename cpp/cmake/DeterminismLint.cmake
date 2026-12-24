@@ -1,0 +1,53 @@
+# Fails if engine or simulation code names a floating-point type, reads a clock, or uses
+# unseeded randomness. Presentation code (render.hpp, client_game.hpp, platforms) and the
+# scalar definitions themselves (fixed.hpp) are deliberately not listed.
+#   cmake -DROOT=<cpp dir> -P DeterminismLint.cmake
+
+set(files
+  engine/include/bg/bytes.hpp
+  engine/include/bg/client.hpp
+  engine/include/bg/input.hpp
+  engine/include/bg/ledger.hpp
+  engine/include/bg/net.hpp
+  engine/include/bg/server.hpp
+  engine/include/bg/sim.hpp
+  engine/include/bg/vec2.hpp
+  engine/src/ledger.cpp
+  engine/src/net.cpp
+  shooter/include/shooter/bot.hpp
+  shooter/include/shooter/mapper.hpp
+  shooter/include/shooter/rules.hpp
+  shooter/include/shooter/simulation.hpp
+  shooter/include/shooter/snapshot.hpp
+  shooter/src/mapper.cpp
+)
+
+# CMake regexes have no \b, so word boundaries are spelled out.
+set(patterns
+  "(^|[^A-Za-z0-9_])(float|double|long double)([^A-Za-z0-9_]|$)"
+  "<(chrono|random|ctime|time\\.h)>"
+  "(^|[^A-Za-z0-9_])(rand|srand|time|clock)[ ]*\\("
+  "(steady_clock|system_clock|high_resolution_clock|random_device)"
+)
+
+set(failures "")
+foreach(file IN LISTS files)
+  file(STRINGS "${ROOT}/${file}" lines)
+  set(number 0)
+  foreach(line IN LISTS lines)
+    math(EXPR number "${number} + 1")
+    string(REGEX REPLACE "//.*$" "" code "${line}") # comments may talk about anything
+    foreach(pattern IN LISTS patterns)
+      if(code MATCHES "${pattern}")
+        list(APPEND failures "${file}:${number}: ${line}")
+      endif()
+    endforeach()
+  endforeach()
+endforeach()
+
+if(failures)
+  list(JOIN failures "\n  " report)
+  message(FATAL_ERROR "Determinism lint failed. Simulation code must use the scalar template, the ledger's time and GameRng:\n  ${report}")
+endif()
+list(LENGTH files count)
+message(STATUS "Determinism lint: ${count} files clean")
