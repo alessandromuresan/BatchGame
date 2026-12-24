@@ -153,6 +153,10 @@ void SdlPlatform::drawSkinnedSilhouette(MeshId mesh, const gfx::Mat4& model, std
 }
 
 void SdlPlatform::setLighting(const gfx::Lighting& lighting) { gl_->setLighting(lighting); }
+TextureId SdlPlatform::uploadTexture(const gfx::Image& image) { return gl_->uploadTexture(image); }
+void SdlPlatform::drawImage(TextureId texture, float x, float y, float width, float height, float u0, float v0, float u1, float v1, Color tint) {
+    gl_->drawImage(texture, x, y, width, height, u0, v0, u1, v1, tint);
+}
 
 void SdlPlatform::fillRect(float x, float y, float width, float height, Color color) { gl_->fillRect(x, y, width, height, color); }
 

@@ -33,8 +33,10 @@ set(files
   andesite/include/andesite/controller.hpp
   andesite/include/andesite/data.hpp
   andesite/include/andesite/hero.hpp
+  andesite/include/andesite/items.hpp
   andesite/include/andesite/motion.hpp
   andesite/include/andesite/random.hpp
+  andesite/include/andesite/save.hpp
   andesite/include/andesite/simulation.hpp
   andesite/include/andesite/combat.hpp
   andesite/include/andesite/snapshot.hpp

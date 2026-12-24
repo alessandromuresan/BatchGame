@@ -22,6 +22,7 @@ struct Color {
 };
 
 using MeshId = uint32_t;
+using TextureId = uint32_t;
 
 /// A 3D renderer with a 2D overlay. Per frame: beginFrame (clears, sets the camera), any number
 /// of drawMesh calls (depth-tested, lit by one directional light), any overlay calls (screen
@@ -55,6 +56,12 @@ public:
 
     virtual void fillRect(float x, float y, float width, float height, Color color) = 0;
     virtual void fillCircle(float centerX, float centerY, float radius, Color color) = 0;
+
+    /// Overlay images (sampled nearest: pixel art stays crisp). 0 is never a valid id.
+    virtual TextureId uploadTexture(const gfx::Image& image) = 0;
+    /// Part of a texture (u, v in 0..1) on a screen rectangle, multiplied by `tint`; drawn in
+    /// submission order with the other overlay calls.
+    virtual void drawImage(TextureId texture, float x, float y, float width, float height, float u0, float v0, float u1, float v1, Color tint) = 0;
 
     virtual void endFrame() = 0;
 };

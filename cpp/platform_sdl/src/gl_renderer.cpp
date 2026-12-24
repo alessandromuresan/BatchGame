@@ -38,6 +38,8 @@ constexpr GLenum GL_BGRA = 0x80E1, GL_PACK_ALIGNMENT = 0x0D05;
 constexpr GLenum GL_FRAMEBUFFER = 0x8D40, GL_READ_FRAMEBUFFER = 0x8CA8, GL_DRAW_FRAMEBUFFER = 0x8CA9, GL_RENDERBUFFER = 0x8D41;
 constexpr GLenum GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_DEPTH_ATTACHMENT = 0x8D00, GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
 constexpr GLenum GL_RGBA8 = 0x8058, GL_DEPTH_COMPONENT24 = 0x81A6, GL_NEAREST = 0x2600, GL_MAX_SAMPLES = 0x8D57;
+constexpr GLenum GL_TEXTURE_2D = 0x0DE1, GL_TEXTURE0 = 0x84C0, GL_RGBA = 0x1908, GL_UNPACK_ALIGNMENT = 0x0CF5;
+constexpr GLenum GL_TEXTURE_MIN_FILTER = 0x2801, GL_TEXTURE_MAG_FILTER = 0x2800, GL_TEXTURE_WRAP_S = 0x2802, GL_TEXTURE_WRAP_T = 0x2803, GL_CLAMP_TO_EDGE = 0x812F;
 constexpr GLboolean GL_FALSE = 0, GL_TRUE = 1;
 
 #define BG_GL_FUNCTIONS(X)                                                                          \
@@ -97,7 +99,13 @@ constexpr GLboolean GL_FALSE = 0, GL_TRUE = 1;
     X(void, DeleteRenderbuffers, GLsizei, const GLuint*)                                            \
     X(void, BindRenderbuffer, GLenum, GLuint)                                                       \
     X(void, RenderbufferStorageMultisample, GLenum, GLsizei, GLenum, GLsizei, GLsizei)              \
-    X(void, BlitFramebuffer, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)
+    X(void, BlitFramebuffer, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)                  \
+    X(void, GenTextures, GLsizei, GLuint*)                                                          \
+    X(void, DeleteTextures, GLsizei, const GLuint*)                                                 \
+    X(void, BindTexture, GLenum, GLuint)                                                            \
+    X(void, ActiveTexture, GLenum)                                                                  \
+    X(void, TexParameteri, GLenum, GLenum, GLint)                                                   \
+    X(void, TexImage2D, GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*)
 
 struct Gl {
 #define BG_GL_MEMBER(ret, name, ...) ret(BG_GLAPI* name)(__VA_ARGS__) = nullptr;
@@ -225,22 +233,28 @@ void main() {
 constexpr const char* OverlayVertex = R"(#version 330 core
 layout(location = 0) in vec2 aPixel;
 layout(location = 1) in vec4 aColor;
+layout(location = 2) in vec2 aUv;
 uniform vec2 uViewport;
 out vec4 vColor;
+out vec2 vUv;
 void main() {
     vColor = aColor;
+    vUv = aUv;
     gl_Position = vec4(aPixel.x / uViewport.x * 2.0 - 1.0, 1.0 - aPixel.y / uViewport.y * 2.0, 0.0, 1.0);
 }
 )";
 
 constexpr const char* OverlayFragment = R"(#version 330 core
 in vec4 vColor;
+in vec2 vUv;
+uniform sampler2D uTexture;
 out vec4 fragColor;
-void main() { fragColor = vColor; }
+void main() { fragColor = vColor * texture(uTexture, vUv); }
 )";
 
 struct OverlayVertexData {
     float x, y, r, g, b, a;
+    float u = 0.5f, v = 0.5f;
 };
 
 struct GpuMesh {
@@ -270,8 +284,21 @@ struct GlRenderer::Impl {
     GLuint overlayProgram = 0;
     GLint uViewport = -1;
     GLuint overlayVao = 0, overlayVbo = 0;
+    GLint uTexture = -1;
     std::vector<GpuMesh> meshes;
     std::vector<OverlayVertexData> overlay;
+    /// Overlay draws in order, split where the texture changes. textures[0] is plain white
+    /// (rectangles and circles).
+    struct Batch {
+        GLuint texture = 0;
+        size_t first = 0;
+    };
+    std::vector<Batch> batches;
+    std::vector<GLuint> textures;
+
+    void useTexture(GLuint texture) {
+        if (batches.empty() || batches.back().texture != texture) batches.push_back({texture, overlay.size()});
+    }
     gfx::Mat4 viewProjection = gfx::Mat4::identity();
     int width = 1, height = 1;
 
@@ -389,6 +416,7 @@ struct GlRenderer::Impl {
     }
 
     void addTriangle(OverlayVertexData a, OverlayVertexData b, OverlayVertexData c) {
+        if (batches.empty()) useTexture(textures[0]);
         overlay.push_back(a);
         overlay.push_back(b);
         overlay.push_back(c);
@@ -404,6 +432,7 @@ GlRenderer::GlRenderer(Loader load) : impl_(std::make_unique<Impl>(load)) {
 
     d.overlayProgram = d.link(OverlayVertex, OverlayFragment);
     d.uViewport = gl.GetUniformLocation(d.overlayProgram, "uViewport");
+    d.uTexture = gl.GetUniformLocation(d.overlayProgram, "uTexture");
 
     gl.GenVertexArrays(1, &d.overlayVao);
     gl.GenBuffers(1, &d.overlayVbo);
@@ -413,7 +442,12 @@ GlRenderer::GlRenderer(Loader load) : impl_(std::make_unique<Impl>(load)) {
     gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(OverlayVertexData), reinterpret_cast<const void*>(offsetof(OverlayVertexData, x)));
     gl.EnableVertexAttribArray(1);
     gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(OverlayVertexData), reinterpret_cast<const void*>(offsetof(OverlayVertexData, r)));
+    gl.EnableVertexAttribArray(2);
+    gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(OverlayVertexData), reinterpret_cast<const void*>(offsetof(OverlayVertexData, u)));
     gl.BindVertexArray(0);
+    d.textures.push_back(0);
+    uploadTexture({1, 1, {255, 255, 255, 255}}); // textures[1]: white; moved to [0] below
+    d.textures.erase(d.textures.begin());
 
     GLint maxSamples = 0;
     gl.GetIntegerv(GL_MAX_SAMPLES, &maxSamples);
@@ -436,6 +470,7 @@ GlRenderer::~GlRenderer() {
     }
     d.gl.DeleteBuffers(1, &d.overlayVbo);
     d.gl.DeleteVertexArrays(1, &d.overlayVao);
+    for (GLuint t : d.textures) d.gl.DeleteTextures(1, &t);
     d.gl.DeleteProgram(d.meshProgram.id);
     d.gl.DeleteProgram(d.skinnedProgram.id);
     d.gl.DeleteProgram(d.overlayProgram);
@@ -469,6 +504,7 @@ void GlRenderer::beginFrame(int width, int height, Color clear, const gfx::Camer
     d.width = width;
     d.height = height;
     d.overlay.clear();
+    d.batches.clear();
     d.viewProjection = camera.projection(static_cast<float>(width) / static_cast<float>(height)) * camera.view();
 
     d.ensureTargets(width, height);
@@ -601,6 +637,7 @@ void GlRenderer::drawSilhouette(MeshId mesh, const gfx::Mat4& model, Color color
 
 void GlRenderer::fillRect(float x, float y, float width, float height, Color color) {
     if (width <= 0 || height <= 0) return;
+    impl_->useTexture(impl_->textures[0]);
     const float r = channel(color.r), g = channel(color.g), b = channel(color.b), a = channel(color.a);
     const OverlayVertexData tl{x, y, r, g, b, a}, tr{x + width, y, r, g, b, a};
     const OverlayVertexData bl{x, y + height, r, g, b, a}, br{x + width, y + height, r, g, b, a};
@@ -610,6 +647,7 @@ void GlRenderer::fillRect(float x, float y, float width, float height, Color col
 
 void GlRenderer::fillCircle(float centerX, float centerY, float radius, Color color) {
     if (radius <= 0) return;
+    impl_->useTexture(impl_->textures[0]);
     const float r = channel(color.r), g = channel(color.g), b = channel(color.b), a = channel(color.a);
     const int segments = std::max(12, static_cast<int>(radius * 1.5f));
     const OverlayVertexData center{centerX, centerY, r, g, b, a};
@@ -619,6 +657,39 @@ void GlRenderer::fillCircle(float centerX, float centerY, float radius, Color co
         impl_->addTriangle(center, {centerX + std::cos(a0) * radius, centerY + std::sin(a0) * radius, r, g, b, a},
                            {centerX + std::cos(a1) * radius, centerY + std::sin(a1) * radius, r, g, b, a});
     }
+}
+
+TextureId GlRenderer::uploadTexture(const gfx::Image& image) {
+    auto& d = *impl_;
+    auto& gl = d.gl;
+    if (image.width <= 0 || image.height <= 0 || image.rgba.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * 4) return 0;
+    GLuint texture = 0;
+    gl.GenTextures(1, &texture);
+    gl.BindTexture(GL_TEXTURE_2D, texture);
+    gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(GL_RGBA8), image.width, image.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, static_cast<GLint>(GL_NEAREST));
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, static_cast<GLint>(GL_NEAREST));
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, static_cast<GLint>(GL_CLAMP_TO_EDGE));
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, static_cast<GLint>(GL_CLAMP_TO_EDGE));
+    gl.BindTexture(GL_TEXTURE_2D, 0);
+    d.textures.push_back(texture);
+    return static_cast<TextureId>(d.textures.size() - 1);
+}
+
+void GlRenderer::drawImage(TextureId texture, float x, float y, float width, float height, float u0, float v0, float u1, float v1, Color tint) {
+    auto& d = *impl_;
+    if (texture == 0 || texture >= d.textures.size() || width <= 0 || height <= 0) return;
+    d.useTexture(d.textures[texture]);
+    const float r = channel(tint.r), g = channel(tint.g), b = channel(tint.b), a = channel(tint.a);
+    const OverlayVertexData tl{x, y, r, g, b, a, u0, v0}, tr{x + width, y, r, g, b, a, u1, v0};
+    const OverlayVertexData bl{x, y + height, r, g, b, a, u0, v1}, br{x + width, y + height, r, g, b, a, u1, v1};
+    d.overlay.push_back(tl);
+    d.overlay.push_back(bl);
+    d.overlay.push_back(br);
+    d.overlay.push_back(tl);
+    d.overlay.push_back(br);
+    d.overlay.push_back(tr);
 }
 
 void GlRenderer::finishFrame() {
@@ -634,7 +705,15 @@ void GlRenderer::finishFrame() {
         gl.BindVertexArray(d.overlayVao);
         gl.BindBuffer(GL_ARRAY_BUFFER, d.overlayVbo);
         gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(d.overlay.size() * sizeof(OverlayVertexData)), d.overlay.data(), GL_STREAM_DRAW);
-        gl.DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(d.overlay.size()));
+        gl.ActiveTexture(GL_TEXTURE0);
+        gl.Uniform1i(d.uTexture, 0);
+        for (size_t i = 0; i < d.batches.size(); i++) {
+            const size_t end = i + 1 < d.batches.size() ? d.batches[i + 1].first : d.overlay.size();
+            if (end <= d.batches[i].first) continue;
+            gl.BindTexture(GL_TEXTURE_2D, d.batches[i].texture);
+            gl.DrawArrays(GL_TRIANGLES, static_cast<GLint>(d.batches[i].first), static_cast<GLsizei>(end - d.batches[i].first));
+        }
+        gl.BindTexture(GL_TEXTURE_2D, 0);
         gl.BindVertexArray(0);
     }
 

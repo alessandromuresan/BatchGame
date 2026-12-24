@@ -115,6 +115,13 @@ struct SkinnedMeshData {
     std::vector<uint32_t> indices;
 };
 
+/// An RGBA8 image, rows top to bottom (overlay textures: fonts, icons).
+struct Image {
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> rgba;
+};
+
 struct PointLight {
     Vec3f position;
     Vec3f color{1, 1, 1}; // linear

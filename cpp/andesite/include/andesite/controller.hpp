@@ -6,6 +6,7 @@
 // view implements (and tests replace with a plain mapping).
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -24,6 +25,16 @@ public:
     /// A living enemy whose body is under the pointer, if the picker can tell (the view casts
     /// against the drawn capsules). Otherwise the controller looks near the ground point.
     virtual std::optional<uint16_t> enemyAt(int, int) const { return std::nullopt; }
+    /// A town NPC under the pointer (GameData::npcs() index), if the picker can tell.
+    virtual std::optional<int> npcAt(int, int) const { return std::nullopt; }
+};
+
+/// Something drawn over the world that takes input first (the UI: panels, item labels,
+/// buttons). It sees every event; the ones it takes never reach the world.
+class IInputLayer {
+public:
+    virtual ~IInputLayer() = default;
+    virtual bool takeEvent(const bg::Event& e) = 0;
 };
 
 /// Pointer coordinates are region-local world units (bots and tests).
@@ -42,6 +53,7 @@ struct ControllerTuning {
     static constexpr int ChaseRepathTicks = RepathTicks * 5 / 2;
     static constexpr int PickSlack = 30; // ground pick: how far outside the body still counts
     static constexpr int NumHotkeys = 8;
+    static constexpr int PendingRepathTicks = Config::TicksPerSecond / 2;
 };
 
 template <bg::SimScalar S>
@@ -51,7 +63,33 @@ public:
     using V = bg::Vec2<S>;
     using M = Motion<S>;
 
-    HeroController(const ClientGame<S>& game, const IGroundPicker& picker) : game_(game), picker_(picker) {}
+    HeroController(ClientGame<S>& game, const IGroundPicker& picker) : game_(game), picker_(picker) {}
+
+    /// The UI: sees input first (optional).
+    void setInputLayer(IInputLayer* layer) { layer_ = layer; }
+    /// Called when the hero reaches an NPC it was sent to talk to (the UI opens the shop).
+    void setOnTalk(std::function<void(int npc)> onTalk) { onTalk_ = std::move(onTalk); }
+
+    /// Walk to a ground item and pick it up when in reach (clicking its label).
+    void pickUp(uint16_t groundId) {
+        if (blocked_) return;
+        pendingPickup_ = groundId;
+        pendingNpc_ = -1;
+        attackTarget_ = 0;
+        pendingRepathIn_ = 0;
+    }
+    /// Walk to a town NPC and talk to it when in reach (clicking it).
+    void talkTo(int npc) {
+        if (blocked_) return;
+        pendingNpc_ = npc;
+        pendingPickup_ = 0;
+        attackTarget_ = 0;
+        pendingRepathIn_ = 0;
+    }
+    uint16_t pendingPickup() const { return pendingPickup_; }
+    int pendingNpc() const { return pendingNpc_; }
+    /// The NPC under the pointer (highlight), or -1.
+    int hoveredNpc() const { return hoveredNpc_; }
 
     const std::vector<Point>& path() const { return path_; }
     /// The skill on the right button (0-based index into the hero's skills).
@@ -79,6 +117,14 @@ public:
 
     void consume(const bg::FrameEventBuffer& frame) override {
         for (const bg::Event& e : frame.events()) {
+            if (layer_ != nullptr && layer_->takeEvent(e)) {
+                if (e.type == bg::EventType::PointerPosition) {
+                    const auto p = bg::asPointer(e);
+                    pointerX_ = p.x;
+                    pointerY_ = p.y;
+                }
+                continue;
+            }
             if (e.type == bg::EventType::PointerPosition) {
                 const auto p = bg::asPointer(e);
                 pointerX_ = p.x;
@@ -93,6 +139,12 @@ public:
                 } else if (k.down && !blocked_ && k.key >= bg::Key::F1 && k.key <= bg::Key::F8) {
                     const int slot = static_cast<int>(k.key) - static_cast<int>(bg::Key::F1);
                     if (hotkeys_[static_cast<size_t>(slot)] >= 0) selectSkill(hotkeys_[static_cast<size_t>(slot)]);
+                } else if (k.down && !blocked_ && k.key >= bg::Key::D1 && k.key <= bg::Key::D9) {
+                    // Belt keys 1..N: drink.
+                    const int slot = static_cast<int>(k.key) - static_cast<int>(bg::Key::D1);
+                    const Snapshot* s = game_.latest();
+                    if (s != nullptr && slot < static_cast<int>(s->self.belt.size()) && !s->self.belt[static_cast<size_t>(slot)].empty())
+                        game_.request({ClientMessage::UsePotion, static_cast<uint8_t>(slot), 0});
                 }
             }
         }
@@ -120,11 +172,17 @@ public:
         }
         hovered_ = enemyUnderCursor(hero);
         const bool combat = !world->region(hero.region).isSafeZone();
+        hoveredNpc_ = -1;
+        if (hero.region == 0)
+            if (const auto npc = picker_.npcAt(pointerX_, pointerY_)) hoveredNpc_ = *npc;
         if (pressed_) {
             pressed_ = false;
             ticksSinceRepath_ = 0;
+            pendingPickup_ = 0;
+            pendingNpc_ = -1;
             attackTarget_ = combat ? hovered_ : 0;
-            if (attackTarget_ == 0) moveToCursor(*world, hero);
+            if (attackTarget_ == 0 && hoveredNpc_ >= 0) talkTo(hoveredNpc_);
+            else if (attackTarget_ == 0) moveToCursor(*world, hero);
         } else if (held_ && attackTarget_ == 0 && ticksSinceRepath_ >= ControllerTuning::RepathTicks) {
             // While attacking, holding keeps the same target (D2); otherwise keep walking.
             ticksSinceRepath_ = 0;
@@ -133,6 +191,7 @@ public:
 
         if (skillHeld_ && combat && ticksSinceAbility_ >= ControllerTuning::AbilityRequestTicks) castSkill(cmd, hero);
         else if (attackTarget_ != 0) updateAttack(cmd, *world, hero);
+        updatePending(*world, hero);
 
         const V dir = followPath(hero);
         cmd.moveX = static_cast<int16_t>(O::floorToInt(O::mulInt(dir.x, 1024)));
@@ -147,6 +206,52 @@ public:
     }
 
 private:
+    /// Walking to an item or an NPC: act once in reach, else keep (re)pathing toward it.
+    void updatePending(const World& world, const HeroMotion<S>& hero) {
+        std::optional<Point> goal;
+        int reach = 0;
+        if (pendingPickup_ != 0) {
+            const Snapshot* s = game_.latest();
+            if (s != nullptr)
+                for (const SnapshotGroundItem& g : s->groundItems)
+                    if (g.id == pendingPickup_) goal = Point{g.x, g.y};
+            if (!goal) {
+                pendingPickup_ = 0;
+                return;
+            }
+            reach = static_cast<int>(roundNum(game_.data().items().pickupRange));
+        } else if (pendingNpc_ >= 0) {
+            const auto& npcs = game_.data().npcs();
+            if (hero.region != 0 || pendingNpc_ >= static_cast<int>(npcs.size())) {
+                pendingNpc_ = -1;
+                return;
+            }
+            const NpcDef& def = npcs[static_cast<size_t>(pendingNpc_)];
+            goal = world.hubLocal(static_cast<int>(roundNum(def.position.x)), static_cast<int>(roundNum(def.position.y)));
+            reach = static_cast<int>(roundNum(def.talkRange));
+        } else {
+            return;
+        }
+        const Point at = M::toPoint(hero.position);
+        const int64_t dx = goal->x - at.x, dy = goal->y - at.y;
+        if (dx * dx + dy * dy <= int64_t{reach} * reach) {
+            stop();
+            if (pendingPickup_ != 0) game_.request({ClientMessage::PickUp, 0, pendingPickup_});
+            else {
+                game_.request({ClientMessage::Greet, static_cast<uint8_t>(pendingNpc_), 0});
+                if (onTalk_) onTalk_(pendingNpc_);
+            }
+            pendingPickup_ = 0;
+            pendingNpc_ = -1;
+            return;
+        }
+        // Path when not walking (at once the first time, then at most every 0.5 s).
+        if (!walking() && --pendingRepathIn_ <= 0) {
+            pendingRepathIn_ = ControllerTuning::PendingRepathTicks;
+            setDestination(world, hero, *goal);
+        }
+    }
+
     const SnapshotEnemy* enemy(uint16_t id) const {
         const Snapshot* s = game_.latest();
         if (s == nullptr || id == 0) return nullptr;
@@ -273,8 +378,14 @@ private:
         return {O::cos(radians), O::sin(radians)};
     }
 
-    const ClientGame<S>& game_;
+    ClientGame<S>& game_;
     const IGroundPicker& picker_;
+    IInputLayer* layer_ = nullptr;
+    std::function<void(int)> onTalk_;
+    uint16_t pendingPickup_ = 0;
+    int pendingNpc_ = -1;
+    int pendingRepathIn_ = 0;
+    int hoveredNpc_ = -1;
     int pointerX_ = 0;
     int pointerY_ = 0;
     bool held_ = false;

@@ -159,6 +159,11 @@ void World::buildCollision(Region& r) {
             const Point off = polar(1150, 360000 * i / 24);
             r.blockers.push_back({{r.ringCenter.x + off.x, r.ringCenter.y + off.y}, 30});
         }
+        // Town NPCs stand still: they block like props.
+        for (const NpcDef& npc : data_.npcs()) {
+            const CharacterStats* c = data_.findCharacter(npc.character);
+            r.blockers.push_back({hubLocal(static_cast<int>(roundNum(npc.position.x)), static_cast<int>(roundNum(npc.position.y))), c != nullptr ? c->radius() : 30});
+        }
         return;
     }
     for (const Prop& p : r.layout.props)

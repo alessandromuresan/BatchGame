@@ -4,11 +4,15 @@
 // reconciles on every snapshot. No rendering here (see view.hpp): this part stays in S.
 #include <array>
 #include <memory>
+#include <optional>
 #include <span>
+#include <utility>
+#include <vector>
 
 #include "andesite/command.hpp"
 #include "andesite/data.hpp"
 #include "andesite/hero.hpp"
+#include "andesite/save.hpp"
 #include "andesite/snapshot.hpp"
 #include "andesite/world.hpp"
 #include "bg/client.hpp"
@@ -45,6 +49,50 @@ public:
     uint32_t bossSlainAt() const { return bossSlainAt_; }
     uint32_t diedAt() const { return diedAt_; }
     uint32_t nowMs() const { return nowMs_; }
+    /// The server said every required boss is slain (the ending), and when.
+    bool gameComplete() const { return gameCompleteAt_ != 0; }
+    uint32_t gameCompleteAt() const { return gameCompleteAt_; }
+
+    /// Outcomes of requests (sounds, messages), oldest first, with when they arrived.
+    struct FeedbackEvent {
+        Feedback what;
+        uint8_t arg;
+        uint32_t at;
+    };
+    const std::vector<FeedbackEvent>& feedback() const { return feedback_; }
+    /// Presentation drains them once heard.
+    void clearFeedback() { feedback_.clear(); }
+
+    /// The character to bring into the game: sent once, right after the Welcome.
+    void setCharacter(std::optional<CharacterSave> save) { save_ = std::move(save); }
+    /// The server applied our save (from then on, saving our own hero is safe).
+    bool characterRestored() const { return restored_; }
+    /// The local hero as a save, from the latest snapshot (nothing before it is restored).
+    std::optional<CharacterSave> currentSave() const {
+        const Snapshot* s = latest();
+        if (!restored_ || s == nullptr || localPlayerId_ < 0 || localPlayerId_ >= Config::MaxPlayers) return std::nullopt;
+        const SnapshotHero& me = s->heroes[static_cast<size_t>(localPlayerId_)];
+        if (!me.connected) return std::nullopt;
+        Progression p;
+        p.level = me.level;
+        p.xp = s->self.xp;
+        p.statPoints = s->self.statPoints;
+        p.skillPoints = s->self.skillPoints;
+        for (size_t i = 0; i < p.stats.size(); i++) p.stats[i] = s->self.stats[i];
+        for (uint8_t b : s->self.defeatedBosses) p.defeatedBosses.push_back(b);
+        Inventory inv;
+        inv.bag = s->self.bag;
+        inv.equipped = s->self.equipped;
+        inv.belt = s->self.belt;
+        inv.gold = static_cast<int>(s->self.gold);
+        return makeSave(data_, p, inv, s->self.skillRanks);
+    }
+
+    /// A request for the server (inventory, shop, progression). Sent on the reliable channel
+    /// by whoever owns the GameClient (see takeOutgoing).
+    void request(const ClientRequest& r) { outgoing_.push_back(encodeRequest(r)); }
+    /// Messages waiting to be sent (the app hands them to GameClient::sendMessage).
+    std::vector<std::vector<uint8_t>> takeOutgoing() { return std::exchange(outgoing_, {}); }
 
     void onConnected(int playerId) override { localPlayerId_ = playerId; }
 
@@ -56,6 +104,16 @@ public:
             if (!decodeWelcome(message, w)) return;
             dataMismatch_ = w.dataHash != data_.contentHash() || w.gameVersion != GameVersion;
             if (!world_ || world_->seed() != w.worldSeed) world_ = std::make_unique<World>(data_, w.worldSeed);
+            if (!dataMismatch_) {
+                if (save_) {
+                    std::vector<uint8_t> m{static_cast<uint8_t>(ClientMessage::Restore)};
+                    const auto bytes = encodeSave(*save_);
+                    m.insert(m.end(), bytes.begin(), bytes.end());
+                    outgoing_.push_back(std::move(m));
+                } else {
+                    restored_ = true; // a new character: nothing to wait for
+                }
+            }
             break;
         }
         case ServerMessage::Traveled:
@@ -69,6 +127,16 @@ public:
             break;
         case ServerMessage::HeroDied:
             diedAt_ = nowMs_;
+            break;
+        case ServerMessage::Feedback:
+            if (message.size() >= 3) {
+                const auto what = static_cast<Feedback>(message[1]);
+                if (what == Feedback::Restored) restored_ = true;
+                if (feedback_.size() < 64) feedback_.push_back({what, message[2], nowMs_});
+            }
+            break;
+        case ServerMessage::GameComplete:
+            if (gameCompleteAt_ == 0) gameCompleteAt_ = std::max<uint32_t>(nowMs_, 1);
             break;
         }
     }
@@ -129,6 +197,11 @@ private:
     int bossSlain_ = -1;
     uint32_t bossSlainAt_ = 0;
     uint32_t diedAt_ = 0;
+    uint32_t gameCompleteAt_ = 0;
+    std::vector<FeedbackEvent> feedback_;
+    std::optional<CharacterSave> save_;
+    bool restored_ = false;
+    std::vector<std::vector<uint8_t>> outgoing_;
 
     HeroMotion<S> local_{};
     bool hasPrediction_ = false;

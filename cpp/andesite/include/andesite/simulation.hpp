@@ -1,6 +1,6 @@
 #pragma once
 // The authoritative game: the world, heroes, enemies and their AI, abilities, projectiles,
-// the boss, portals. Runs on the server only, templated on the simulation scalar (fixed point
+// the boss, portals, loot, inventories, progression and the town's vendors. Runs on the server only, templated on the simulation scalar (fixed point
 // in the game, other scalars in tests). Ported from the original's GAS abilities, enemy and
 // boss AI controllers, region activity and game mode.
 #include <algorithm>
@@ -14,7 +14,9 @@
 #include "andesite/command.hpp"
 #include "andesite/data.hpp"
 #include "andesite/hero.hpp"
+#include "andesite/items.hpp"
 #include "andesite/random.hpp"
+#include "andesite/save.hpp"
 #include "andesite/snapshot.hpp"
 #include "andesite/world.hpp"
 #include "bg/server.hpp"
@@ -44,17 +46,45 @@ struct AbilityUsed {
     int playerId; // -1 for enemies
     int ability;
 };
+struct ItemDropped {
+    int region;
+    Point position;
+    Item item;
+};
+struct ItemTaken {
+    int playerId;
+    Item item;
+    int price; // gold paid (buying) or received (selling); 0 for pickups
+    bool sold;
+};
+struct LevelGained {
+    int playerId;
+    int level;
+};
+struct BossCredited {
+    int playerId;
+    int boss;      // character index
+    bool complete; // every required boss is now slain
+};
 
 struct GameEvents {
     bg::EventStream<HeroTraveled> traveled;
     bg::EventStream<EnemyKilled> killed;
     bg::EventStream<HeroDied> heroDied;
     bg::EventStream<AbilityUsed> abilities;
+    bg::EventStream<ItemDropped> dropped;
+    bg::EventStream<ItemTaken> taken; // picked up, bought or sold
+    bg::EventStream<LevelGained> levels;
+    bg::EventStream<BossCredited> bosses;
     void clear() {
         traveled.clear();
         killed.clear();
         heroDied.clear();
         abilities.clear();
+        dropped.clear();
+        taken.clear();
+        levels.clear();
+        bosses.clear();
     }
 };
 
@@ -73,10 +103,44 @@ struct HeroState {
     uint8_t lastAbilitySeq = 0;
     Action action = Action::None;
     uint8_t actionSeq = 0;
-    /// Items and progression (steps 5+) add here; recomputeAttributes folds them in.
-    S bonusLife{}, bonusMana{}, bonusDamage{}, bonusArmor{};
+    Inventory inv;
+    Progression prog;
+    /// Potions being drunk: life and mana every PotionPeriodTicks.
+    struct Drink {
+        S life{};
+        S mana{};
+        int periods = 0;
+        int nextIn = 0;
+    };
+    std::vector<Drink> drinking;
+    bool restored = false; // a save is applied at most once per join
 
     bool alive() const { return motion.connected && motion.alive; }
+};
+
+/// An item lying on the ground (the original's AASItemPickup).
+struct GroundItem {
+    uint16_t id = 0;
+    uint8_t region = 0;
+    Point position;
+    Item item;
+};
+
+/// A town NPC; vendors keep a stock (the original's AASNpcCharacter).
+struct Npc {
+    int def = 0; // GameData::npcs() index
+    Point position; // hub-local
+    int radius = 30;
+    Action action = Action::None;
+    uint8_t actionSeq = 0;
+    std::vector<Item> stock;
+    std::vector<uint32_t> soldUids; // items sold back, oldest first
+    int restockIn = 0;
+    bool vendor = false;
+};
+
+struct ItemRules {
+    static constexpr int MaxGroundItemsPerRegion = 250; // the oldest disappear beyond this
 };
 
 template <bg::SimScalar S>
@@ -96,7 +160,9 @@ public:
             slotAbility_[static_cast<size_t>(i + 1)] = i < static_cast<int>(skills.size()) ? data_.abilityIndex(skills[static_cast<size_t>(i)].ability) : -1;
         }
         regionOccupiedAt_.assign(static_cast<size_t>(world_.regionCount()), -CombatTuning::RegionLingerTicks - 1);
+        lootRng_.reseed(mixSeed(worldSeed, 0x1007u));
         spawnEnemies();
+        createNpcs();
     }
 
     int maxPlayers() const override { return Config::MaxPlayers; }
@@ -111,6 +177,8 @@ public:
     const std::vector<Projectile<S>>& projectiles() const { return projectiles_; }
     const std::vector<Effect>& effects() const { return effects_; }
     const std::vector<TownPortal>& townPortals() const { return townPortals_; }
+    const std::vector<GroundItem>& groundItems() const { return groundItems_; }
+    const std::vector<Npc>& npcs() const { return npcs_; }
     S heroSpeedPerTick() const { return heroSpeed_; }
     /// The ability in a hero slot (0 = primary attack), or -1.
     int slotAbility(int slot) const { return slot >= 0 && slot < MaxHeroSlots ? slotAbility_[static_cast<size_t>(slot)] : -1; }
@@ -126,6 +194,7 @@ public:
         h = HeroState<S>{};
         h.motion.connected = true;
         h.look = static_cast<uint8_t>(lowestFreeLook(playerId));
+        h.inv.reset(data_);
         for (int i = 0; i < MaxHeroSkills && i < static_cast<int>(data_.progression().skills.size()); i++)
             h.ranks[static_cast<size_t>(i)] = static_cast<uint8_t>(std::max(0, data_.progression().skills[static_cast<size_t>(i)].startRank));
         restart(playerId);
@@ -153,7 +222,16 @@ public:
 
     void onPlayerLeft(int playerId) override { hero(playerId) = HeroState<S>{}; }
 
-    void onMessage(int, std::span<const uint8_t>) override {}
+    void onMessage(int playerId, std::span<const uint8_t> message) override {
+        if (playerId < 0 || playerId >= Config::MaxPlayers || message.empty() || !hero(playerId).motion.connected) return;
+        if (static_cast<ClientMessage>(message[0]) == ClientMessage::Restore) {
+            CharacterSave save;
+            if (readSave(message.subspan(1), save)) restore(playerId, save);
+            return;
+        }
+        ClientRequest r;
+        if (decodeRequest(message, r)) handle(playerId, r);
+    }
 
     HeroCommand sanitize(const HeroCommand& c) const override {
         HeroCommand clean = c;
@@ -180,6 +258,7 @@ public:
         tickEnemies();
         tickProjectiles();
         tickEffects();
+        tickNpcs();
 
         if (onTickCompleted) onTickCompleted(tick, events_);
         events_.clear();
@@ -202,6 +281,7 @@ public:
             out.pushY = M::toSixteenths(h.motion.push.y);
             out.facing = h.motion.facing;
             out.look = h.look;
+            out.level = static_cast<uint8_t>(std::clamp(h.prog.level, 1, 255));
             out.health = wireAmount(h.attr.health);
             out.maxHealth = wireAmount(h.attr.maxHealth);
             out.mana = wireAmount(h.attr.mana);
@@ -219,6 +299,18 @@ public:
             }
             s.self.skillRanks = me.ranks;
             s.self.respawnTicks = static_cast<uint16_t>(std::max(0, me.respawnTicks));
+            s.self.xp = static_cast<uint32_t>(std::clamp<int64_t>(me.prog.xp, 0, INT32_MAX));
+            s.self.statPoints = static_cast<uint8_t>(std::clamp(me.prog.statPoints, 0, 255));
+            s.self.skillPoints = static_cast<uint8_t>(std::clamp(me.prog.skillPoints, 0, 255));
+            for (int i = 0; i < NumHeroStats; i++) s.self.stats[static_cast<size_t>(i)] = static_cast<uint16_t>(std::clamp(me.prog.stats[static_cast<size_t>(i)], 0, 65535));
+            s.self.damageBonus = wireAmount(me.attr.bonusDamage);
+            s.self.armor = wireAmount(me.attr.armor);
+            s.self.gameComplete = completedAll(me.prog);
+            for (int b : me.prog.defeatedBosses) s.self.defeatedBosses.push_back(static_cast<uint8_t>(b));
+            s.self.gold = static_cast<uint32_t>(me.inv.gold);
+            s.self.belt = me.inv.belt;
+            s.self.equipped = me.inv.equipped;
+            s.self.bag = me.inv.bag;
         }
         for (const Enemy<S>& e : enemies_) {
             if (e.region != region) continue;
@@ -256,6 +348,10 @@ public:
                                  e.dirX, e.dirY, static_cast<uint16_t>(e.age), static_cast<uint16_t>(e.life)});
         }
         for (const TownPortal& p : townPortals_) s.townPortals.push_back({p.region, p.position.x, p.position.y});
+        for (const GroundItem& g : groundItems_)
+            if (g.region == region) s.groundItems.push_back({g.id, g.position.x, g.position.y, g.item});
+        if (region == 0)
+            for (const Npc& n : npcs_) s.npcs.push_back({static_cast<uint8_t>(n.def), n.action, n.actionSeq, n.stock});
         return andesite::writeSnapshot(s, destination);
     }
 
@@ -274,7 +370,17 @@ public:
             hash.add(O::bits(h.attr.health));
             hash.add(O::bits(h.attr.mana));
             hash.add(h.inPortal);
+            hash.add(static_cast<uint32_t>(h.inv.gold));
+            hash.add(static_cast<uint32_t>(h.inv.bag.size()));
+            hash.add(h.inv.version);
+            hash.add(static_cast<uint32_t>(h.prog.xp));
+            hash.add(static_cast<uint32_t>(h.prog.level));
         }
+        for (const GroundItem& g : groundItems_) {
+            hash.add(static_cast<uint32_t>(g.id));
+            hash.add(g.item.uid);
+        }
+        for (const Npc& n : npcs_) hash.add(static_cast<uint32_t>(n.stock.size()));
         for (const Enemy<S>& e : enemies_) {
             hash.add(static_cast<uint32_t>(e.id));
             hash.add(O::bits(e.position.x));
@@ -335,14 +441,36 @@ public:
     /// Removes every enemy (tests that want an empty world).
     void clearEnemies() { enemies_.clear(); }
 
-    /// Items and progression bonuses changed: recompute the maxima (keeping current values).
+    /// Tests and cheats: items straight into a hero's bag, experience, gold.
+    bool giveItem(int playerId, Item item) {
+        if (!item.valid()) item.uid = uids_.next();
+        return hero(playerId).inv.addToBag(data_, item);
+    }
+    void giveGold(int playerId, int amount) { hero(playerId).inv.addGold(amount); }
+    void giveXp(int playerId, int64_t amount) { addXp(playerId, amount); }
+    /// Puts an item on the ground (returns its ground id).
+    uint16_t dropItem(int region, Point at, Item item) {
+        if (!item.valid()) item.uid = uids_.next();
+        return spawnGroundItem(region, at, std::move(item), false);
+    }
+    items::UidSource& uids() { return uids_; }
+    Random& lootRandom() { return lootRng_; }
+    const HeroState<S>& heroState(int playerId) const { return hero(playerId); }
+
+    /// Items and progression changed: recompute the maxima (keeping current values). The port
+    /// of the original's equipment and progression gameplay effects.
     void recomputeAttributes(int playerId) {
         HeroState<S>& h = hero(playerId);
         const CharacterStats& stats = data_.character("Hero");
-        h.attr.maxHealth = toScalar<S>(stats.maxHealth) + h.bonusLife;
-        h.attr.maxMana = toScalar<S>(stats.maxMana) + h.bonusMana;
-        h.attr.bonusDamage = h.bonusDamage;
-        h.attr.armor = h.bonusArmor;
+        const ProgressionDef& p = data_.progression();
+        const int levels = std::max(h.prog.level - 1, 0);
+        const auto per = [](Num perPoint, int points) { return O::mulInt(toScalar<S>(perPoint), points); };
+        const S life = per(p.lifePerLevel, levels) + per(p.lifePerVitality, h.prog.stat(HeroStat::Vitality)) + O::fromInt(h.inv.equippedStat(ItemStat::Life));
+        const S mana = per(p.manaPerLevel, levels) + per(p.manaPerEnergy, h.prog.stat(HeroStat::Energy)) + O::fromInt(h.inv.equippedStat(ItemStat::Mana));
+        h.attr.maxHealth = std::max(O::fromInt(1), toScalar<S>(stats.maxHealth) + life);
+        h.attr.maxMana = std::max(S{}, toScalar<S>(stats.maxMana) + mana);
+        h.attr.bonusDamage = per(p.damagePerStrength, h.prog.stat(HeroStat::Strength)) + O::fromInt(h.inv.equippedStat(ItemStat::Damage));
+        h.attr.armor = per(p.armorPerDexterity, h.prog.stat(HeroStat::Dexterity)) + O::fromInt(h.inv.equippedStat(ItemStat::Armor));
         h.attr.manaRegenPerTick = O::divInt(toScalar<S>(stats.manaRegen), Config::TicksPerSecond);
         h.attr.health = std::min(h.attr.health, h.attr.maxHealth);
         h.attr.mana = std::min(h.attr.mana, h.attr.maxMana);
@@ -405,6 +533,7 @@ private:
     /// (Re)start a hero in the hub with full life and mana (items and progression are kept).
     void restart(int id) {
         HeroState<S>& h = hero(id);
+        h.drinking.clear();
         recomputeAttributes(id);
         h.attr.health = h.attr.maxHealth;
         h.attr.mana = h.attr.maxMana;
@@ -432,6 +561,7 @@ private:
             return;
         }
         h.attr.mana = std::min(h.attr.maxMana, h.attr.mana + h.attr.manaRegenPerTick);
+        tickDrinking(h);
         for (int& c : h.cooldowns) c = std::max(0, c - 1);
         if (h.command.abilitySeq != h.lastAbilitySeq) {
             h.lastAbilitySeq = h.command.abilitySeq;
@@ -552,6 +682,7 @@ private:
             h.motion.alive = false;
             h.motion.push = {};
             h.respawnTicks = CombatTuning::RespawnTicks;
+            h.drinking.clear();
             play(h, Action::Death);
             events_.heroDied.emit({id});
             send(id, {static_cast<uint8_t>(ServerMessage::HeroDied)});
@@ -673,6 +804,11 @@ private:
         play(e, Action::Death);
         const Point at = M::toPoint(e.position);
         events_.killed.emit({e.id, e.character, e.region, at, e.itemLevel, e.summoned, e.boss, killer});
+        if (!e.summoned) {
+            dropLoot(e, at);
+            awardExperience(e);
+        }
+        if (e.boss) creditBoss(e.character);
         if (e.boss) {
             // A portal back to town opens in the boss room.
             townPortals_.push_back({e.region, world_.bossPortalSpot(e.region, at)});
@@ -1077,9 +1213,398 @@ private:
         effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const Effect& e) { return e.age >= e.life; }), effects_.end());
     }
 
+    // ---- loot and experience --------------------------------------------------------------------
+
+    /// The original's HandleDeath loot: DropCount rolls at DropChance, a boss's unique, a potion
+    /// and a gold pile, scattered around the corpse.
+    void dropLoot(const Enemy<S>& e, Point at) {
+        const CharacterStats& stats = statsOf(e);
+        const ItemsDef& d = data_.items();
+        for (int roll = 0; roll < std::max(stats.dropCount, 1); roll++)
+            if (lootRng_.chance(stats.dropChance)) spawnGroundItem(e.region, at, items::roll(data_, e.itemLevel, lootRng_, uids_), true);
+        if (!stats.uniqueDrop.empty()) {
+            Item unique = items::makeUnique(data_, items::findUnique(data_, stats.uniqueDrop), e.itemLevel, lootRng_, uids_);
+            if (unique.valid()) spawnGroundItem(e.region, at, std::move(unique), true);
+        }
+        if (lootRng_.chance(d.potionDropChance)) {
+            Item potion = items::rollPotion(data_, e.itemLevel, lootRng_, uids_);
+            if (potion.valid()) spawnGroundItem(e.region, at, std::move(potion), true);
+        }
+        if (lootRng_.chance(d.goldDropChance)) {
+            const int amount = lootRng_.range(std::max(d.goldMin, 1), std::max(d.goldMax, d.goldMin)) * std::max(e.itemLevel, 1);
+            spawnGroundItem(e.region, at, items::makeGold(amount, uids_), true);
+        }
+    }
+
+    /// Scatter a little (several drops at one spot stay distinguishable), on open floor.
+    uint16_t spawnGroundItem(int region, Point at, Item item, bool scatter) {
+        if (!item.valid()) return 0;
+        Point spot = at;
+        if (scatter) {
+            const S radians = O::divInt(O::mulInt(O::pi(), lootRng_.range(0, 359)), 180);
+            const int distance = lootRng_.range(30, 90);
+            const Point p{at.x + O::floorToInt(O::mulInt(O::cos(radians), distance)), at.y + O::floorToInt(O::mulInt(O::sin(radians), distance))};
+            if (world_.region(region).circleFree(p, 10)) spot = p;
+        }
+        GroundItem g;
+        g.id = nextId();
+        g.region = static_cast<uint8_t>(region);
+        g.position = spot;
+        g.item = std::move(item);
+        events_.dropped.emit({region, spot, g.item});
+        groundItems_.push_back(std::move(g));
+        int inRegion = 0;
+        for (const GroundItem& other : groundItems_) inRegion += other.region == region ? 1 : 0;
+        if (inRegion > ItemRules::MaxGroundItemsPerRegion)
+            for (auto it = groundItems_.begin(); it != groundItems_.end(); ++it)
+                if (it->region == region) {
+                    groundItems_.erase(it);
+                    break;
+                }
+        return groundItems_.back().id;
+    }
+
+    /// Every living hero near the kill gets the full experience (co-op friendly).
+    void awardExperience(const Enemy<S>& e) {
+        const ProgressionDef& p = data_.progression();
+        // Xp * (1 + XpLevelScale * (itemLevel - 1)), rounded.
+        const Num xp = statsOf(e).xp;
+        const int64_t scale1000 = 1000 + scaledNum(p.xpLevelScale, 1000) * std::max(e.itemLevel - 1, 0);
+        const int64_t amount = roundNum({xp.num * scale1000, xp.den * 1000});
+        if (amount <= 0) return;
+        const S radius = toScalar<S>(p.xpShareRadius);
+        for (int id = 0; id < Config::MaxPlayers; id++) {
+            const HeroState<S>& h = hero(id);
+            if (!h.alive() || h.motion.region != e.region) continue;
+            if (O::mulWide(radius, radius) < bg::distanceSquared(h.motion.position, e.position)) continue;
+            addXp(id, amount);
+        }
+    }
+
+    void addXp(int id, int64_t amount) {
+        HeroState<S>& h = hero(id);
+        if (h.prog.addXp(data_.progression(), amount) > 0) {
+            recomputeAttributes(id);
+            // D2: life and mana are restored on level up.
+            h.attr.health = h.attr.maxHealth;
+            h.attr.mana = h.attr.maxMana;
+            events_.levels.emit({id, h.prog.level});
+            feedback(id, Feedback::LevelUp, static_cast<uint8_t>(h.prog.level));
+        }
+    }
+
+    bool completedAll(const Progression& p) const {
+        if (requiredBosses_.empty()) return false;
+        for (int boss : requiredBosses_)
+            if (!p.defeated(boss)) return false;
+        return true;
+    }
+
+    /// Every hero in the game is credited with a boss kill (the original's CreditKill).
+    void creditBoss(int character) {
+        for (int id = 0; id < Config::MaxPlayers; id++) {
+            HeroState<S>& h = hero(id);
+            if (!h.motion.connected) continue;
+            const bool wasComplete = completedAll(h.prog);
+            h.prog.markDefeated(character);
+            const bool complete = !wasComplete && completedAll(h.prog);
+            events_.bosses.emit({id, character, complete});
+            if (complete) send(id, {static_cast<uint8_t>(ServerMessage::GameComplete)});
+        }
+    }
+
+    void feedback(int id, Feedback f, uint8_t arg = 0) { send(id, {static_cast<uint8_t>(ServerMessage::Feedback), static_cast<uint8_t>(f), arg}); }
+
+    // ---- requests ----------------------------------------------------------------------------
+
+    void handle(int id, const ClientRequest& r) {
+        HeroState<S>& h = hero(id);
+        switch (r.type) {
+        case ClientMessage::PickUp: pickUp(id, static_cast<uint16_t>(r.arg)); break;
+        case ClientMessage::Equip:
+            if (h.inv.equip(data_, r.arg)) recomputeAttributes(id);
+            break;
+        case ClientMessage::Unequip:
+            if (h.inv.unequip(data_, r.small)) recomputeAttributes(id);
+            break;
+        case ClientMessage::Drop: {
+            Item item;
+            if (h.alive() && h.inv.removeFromBag(r.arg, item)) spawnGroundItem(h.motion.region, M::toPoint(h.motion.position), std::move(item), true);
+            break;
+        }
+        case ClientMessage::UsePotion: usePotion(id, r.small); break;
+        case ClientMessage::SpendStat:
+            if (r.small < NumHeroStats && h.prog.spendStat(static_cast<HeroStat>(r.small))) recomputeAttributes(id);
+            break;
+        case ClientMessage::SpendSkill: spendSkill(id, r.small); break;
+        case ClientMessage::Buy: buy(id, r.small, r.arg); break;
+        case ClientMessage::BuyPotion: buyPotion(id, r.small, static_cast<int>(r.arg)); break;
+        case ClientMessage::Sell: sell(id, r.small, r.arg); break;
+        case ClientMessage::Greet:
+            if (Npc* n = tradePartner(id, r.small, false)) {
+                n->action = Action::Greet;
+                n->actionSeq++;
+            }
+            break;
+        case ClientMessage::None:
+        case ClientMessage::Restore: break;
+        }
+    }
+
+    void pickUp(int id, uint16_t groundId) {
+        HeroState<S>& h = hero(id);
+        if (!h.alive()) return;
+        auto it = std::find_if(groundItems_.begin(), groundItems_.end(), [groundId](const GroundItem& g) { return g.id == groundId; });
+        if (it == groundItems_.end() || it->region != h.motion.region) return;
+        const S reach = toScalar<S>(data_.items().pickupRange) + O::fromInt(ItemTuning::PickupSlack);
+        if (O::mulWide(reach, reach) < bg::distanceSquared(h.motion.position, M::toVec(it->position))) return;
+        const Item& item = it->item;
+        Feedback outcome = Feedback::PickedUp;
+        if (item.kind == ItemKind::Gold) {
+            h.inv.addGold(item.quantity);
+            outcome = Feedback::PickedUpGold;
+        } else if (item.kind == ItemKind::Potion) {
+            if (!h.inv.addPotion(data_, item.base)) {
+                feedback(id, Feedback::BagFull);
+                return;
+            }
+            outcome = Feedback::PickedUpPotion;
+        } else if (!h.inv.addToBag(data_, item)) {
+            feedback(id, Feedback::BagFull);
+            return;
+        }
+        events_.taken.emit({id, item, 0, false});
+        feedback(id, outcome);
+        groundItems_.erase(it);
+    }
+
+    void usePotion(int id, int slot) {
+        HeroState<S>& h = hero(id);
+        if (!h.alive()) return;
+        const int potion = h.inv.takePotion(slot);
+        if (potion < 0) return;
+        const PotionDef& def = data_.items().potions[static_cast<size_t>(potion)];
+        // Spread evenly over the periods: one on drinking, then one every 0.25 s.
+        const int periods = static_cast<int>(std::max<int64_t>(def.duration.num, 0) * 4 / std::max<int64_t>(def.duration.den, 1)) + 1;
+        typename HeroState<S>::Drink d;
+        d.life = O::divInt(toScalar<S>(def.life), std::max(periods, 1));
+        d.mana = O::divInt(toScalar<S>(def.mana), std::max(periods, 1));
+        d.periods = std::max(periods, 1);
+        d.nextIn = 0;
+        h.drinking.push_back(d);
+        tickDrinking(h, true);
+        play(h, Action::Drink);
+        feedback(id, Feedback::Drank, static_cast<uint8_t>(potion));
+    }
+
+    /// Applies due potion periods. `fresh`: only the ones just started (drinking applies at once).
+    void tickDrinking(HeroState<S>& h, bool fresh = false) {
+        for (auto& d : h.drinking) {
+            if (fresh && d.nextIn != 0) continue;
+            if (!fresh && --d.nextIn > 0) continue;
+            if (fresh && d.periods <= 0) continue;
+            h.attr.health = std::min(h.attr.maxHealth, h.attr.health + d.life);
+            h.attr.mana = std::min(h.attr.maxMana, h.attr.mana + d.mana);
+            d.periods--;
+            d.nextIn = ItemTuning::PotionPeriodTicks;
+        }
+        h.drinking.erase(std::remove_if(h.drinking.begin(), h.drinking.end(), [](const auto& d) { return d.periods <= 0; }), h.drinking.end());
+    }
+
+    void spendSkill(int id, int skill) {
+        HeroState<S>& h = hero(id);
+        const auto& skills = data_.progression().skills;
+        if (skill < 0 || skill >= MaxHeroSkills || skill >= static_cast<int>(skills.size()) || h.prog.skillPoints <= 0) return;
+        const SkillDef& def = skills[static_cast<size_t>(skill)];
+        uint8_t& rank = h.ranks[static_cast<size_t>(skill)];
+        if (h.prog.level < def.requiredLevel || rank >= def.maxRank) return;
+        h.prog.skillPoints--;
+        h.prog.version++;
+        rank++;
+    }
+
+    // ---- the town ------------------------------------------------------------------------------
+
+    void createNpcs() {
+        requiredBosses_.clear();
+        for (const std::string& b : data_.requiredBosses())
+            if (const int c = data_.characterIndex(b); c >= 0) requiredBosses_.push_back(c);
+        const auto& defs = data_.npcs();
+        for (size_t i = 0; i < defs.size(); i++) {
+            const NpcDef& def = defs[i];
+            Npc n;
+            n.def = static_cast<int>(i);
+            n.position = world_.hubLocal(static_cast<int>(roundNum(def.position.x)), static_cast<int>(roundNum(def.position.y)));
+            if (const CharacterStats* c = data_.findCharacter(def.character)) n.radius = c->radius();
+            n.vendor = def.stockCount > 0 || !def.potions.empty();
+            npcs_.push_back(std::move(n));
+            if (def.stockCount > 0) restock(npcs_.back());
+        }
+    }
+
+    void tickNpcs() {
+        for (Npc& n : npcs_) {
+            const NpcDef& def = data_.npcs()[static_cast<size_t>(n.def)];
+            if (def.stockCount > 0 && --n.restockIn <= 0) restock(n);
+        }
+    }
+
+    /// Fills the stock up to StockCount at the highest hero level in the game (everyone shops
+    /// at the same stall).
+    void restock(Npc& n) {
+        const NpcDef& def = data_.npcs()[static_cast<size_t>(n.def)];
+        n.restockIn = std::max(secondsToTicks(def.restockSeconds), 10 * Config::TicksPerSecond);
+        int level = 1;
+        for (const HeroState<S>& h : heroes_)
+            if (h.motion.connected) level = std::max(level, h.prog.level);
+        while (static_cast<int>(n.stock.size() - n.soldUids.size()) < def.stockCount) {
+            Item item = items::roll(data_, level, lootRng_, uids_);
+            if (!item.valid()) break;
+            n.stock.push_back(std::move(item));
+        }
+    }
+
+    /// The vendor a hero may trade with: alive, in town, near it (the client opened the shop in
+    /// range; it may have shuffled a bit since).
+    Npc* tradePartner(int id, int npc, bool mustSell) {
+        const HeroState<S>& h = hero(id);
+        if (!h.alive() || h.motion.region != 0 || npc < 0 || npc >= static_cast<int>(npcs_.size())) return nullptr;
+        Npc& n = npcs_[static_cast<size_t>(npc)];
+        if (mustSell && !n.vendor) return nullptr;
+        const S reach = toScalar<S>(data_.npcs()[static_cast<size_t>(n.def)].talkRange) + O::fromInt(ItemTuning::TradeSlack);
+        if (O::mulWide(reach, reach) < bg::distanceSquared(h.motion.position, M::toVec(n.position))) return nullptr;
+        return &n;
+    }
+
+    void buy(int id, int npc, uint32_t uid) {
+        Npc* n = tradePartner(id, npc, true);
+        if (n == nullptr) return;
+        HeroState<S>& h = hero(id);
+        auto it = std::find_if(n->stock.begin(), n->stock.end(), [uid](const Item& i) { return i.uid == uid; });
+        if (it == n->stock.end()) return;
+        const int price = items::price(data_, *it);
+        if (h.inv.bagFull(data_)) return feedback(id, Feedback::BagFull);
+        if (h.inv.gold < price) return feedback(id, Feedback::NoGold);
+        Item item = std::move(*it);
+        n->stock.erase(it);
+        n->soldUids.erase(std::remove(n->soldUids.begin(), n->soldUids.end(), uid), n->soldUids.end());
+        h.inv.spendGold(price);
+        events_.taken.emit({id, item, price, false});
+        h.inv.addToBag(data_, item);
+        feedback(id, Feedback::Bought);
+    }
+
+    void buyPotion(int id, int npc, int potion) {
+        Npc* n = tradePartner(id, npc, true);
+        if (n == nullptr || potion < 0 || potion >= static_cast<int>(data_.items().potions.size())) return;
+        const NpcDef& def = data_.npcs()[static_cast<size_t>(n->def)];
+        const std::string& potionId = data_.items().potions[static_cast<size_t>(potion)].id;
+        if (std::find(def.potions.begin(), def.potions.end(), potionId) == def.potions.end()) return;
+        HeroState<S>& h = hero(id);
+        Item item = items::makePotion(data_, potion, uids_);
+        const int price = items::price(data_, item);
+        if (h.inv.gold < price) return feedback(id, Feedback::NoGold);
+        if (!h.inv.addPotion(data_, potion)) return feedback(id, Feedback::BagFull);
+        h.inv.spendGold(price);
+        events_.taken.emit({id, item, price, false});
+        feedback(id, Feedback::Bought);
+    }
+
+    void sell(int id, int npc, uint32_t uid) {
+        Npc* n = tradePartner(id, npc, true);
+        if (n == nullptr) return;
+        HeroState<S>& h = hero(id);
+        Item item;
+        if (!h.inv.removeFromBag(uid, item)) return;
+        const int price = items::sellPrice(data_, item);
+        h.inv.addGold(price);
+        events_.taken.emit({id, item, price, true});
+        // At most StockCount items sold back are kept; the oldest goes first.
+        const size_t maxSold = static_cast<size_t>(std::max(data_.npcs()[static_cast<size_t>(n->def)].stockCount, 4));
+        while (n->soldUids.size() >= maxSold) {
+            const uint32_t oldest = n->soldUids.front();
+            n->soldUids.erase(n->soldUids.begin());
+            n->stock.erase(std::remove_if(n->stock.begin(), n->stock.end(), [oldest](const Item& i) { return i.uid == oldest; }), n->stock.end());
+        }
+        n->soldUids.push_back(item.uid);
+        n->stock.push_back(std::move(item));
+        feedback(id, Feedback::Sold);
+    }
+
+    // ---- character saves -----------------------------------------------------------------------
+
+    /// Applies a save sent by the client, sanitized (the original's RestoreFrom): known ids
+    /// only, points no more than the level grants, items only in their own slots.
+    void restore(int id, const CharacterSave& save) {
+        HeroState<S>& h = hero(id);
+        if (h.restored) return;
+        h.restored = true;
+        const ProgressionDef& p = data_.progression();
+        Progression& prog = h.prog;
+        prog = {};
+        prog.level = std::clamp(save.level, 1, p.maxLevel);
+        prog.xp = std::clamp<int64_t>(save.xp, p.xpToReach(prog.level), INT32_MAX);
+        const int grantedStats = p.statPointsPerLevel * (prog.level - 1);
+        const int grantedSkills = p.skillPointsPerLevel * (prog.level - 1);
+        int spentStats = 0;
+        for (int i = 0; i < NumHeroStats; i++) {
+            prog.stats[static_cast<size_t>(i)] = std::clamp(save.stats[static_cast<size_t>(i)], 0, std::max(grantedStats - spentStats, 0));
+            spentStats += prog.stats[static_cast<size_t>(i)];
+        }
+        prog.statPoints = std::clamp(save.statPoints, 0, std::max(grantedStats - spentStats, 0));
+        for (const std::string& boss : save.defeatedBosses) {
+            const int c = data_.characterIndex(boss);
+            bool isBoss = false;
+            for (const LevelDef& level : data_.levels()) isBoss = isBoss || (!level.boss.empty() && level.boss == boss);
+            if (c >= 0 && isBoss) prog.markDefeated(c);
+        }
+        const auto& skills = p.skills;
+        int spentSkills = 0;
+        for (size_t i = 0; i < skills.size() && i < static_cast<size_t>(MaxHeroSkills); i++) {
+            int rank = std::max(skills[i].startRank, 0);
+            for (const auto& [ability, savedRank] : save.skillRanks)
+                if (ability == skills[i].ability) rank = std::clamp(savedRank, 0, skills[i].maxRank);
+            rank = std::max(rank, std::max(skills[i].startRank, 0));
+            spentSkills += std::max(rank - skills[i].startRank, 0);
+            h.ranks[i] = static_cast<uint8_t>(rank);
+        }
+        prog.skillPoints = std::clamp(save.skillPoints, 0, std::max(grantedSkills - spentSkills, 0));
+        prog.version++;
+
+        Inventory& inv = h.inv;
+        inv.reset(data_);
+        for (const SavedItem& saved : save.bag) {
+            if (inv.bagFull(data_)) break;
+            Item item = fromSaved(data_, saved, uids_);
+            if (item.valid()) inv.bag.push_back(std::move(item));
+        }
+        for (int slot = 0; slot < ItemTuning::NumEquipSlots; slot++) {
+            Item item = fromSaved(data_, save.equipped[static_cast<size_t>(slot)], uids_);
+            if (!item.valid()) continue;
+            const int type = items::equipSlot(data_, item);
+            if (type == slot || (type == static_cast<int>(ItemType::Ring) && slot == ItemTuning::SecondRingSlot)) inv.equipped[static_cast<size_t>(slot)] = std::move(item);
+        }
+        const int stack = std::max(data_.items().beltStack, 1);
+        for (size_t i = 0; i < inv.belt.size() && i < save.belt.size(); i++) {
+            const int potion = items::findPotion(data_, save.belt[i].potion);
+            if (potion >= 0 && save.belt[i].count > 0) inv.belt[i] = {static_cast<int16_t>(potion), static_cast<uint8_t>(std::clamp(save.belt[i].count, 1, stack))};
+        }
+        inv.gold = std::clamp(save.gold, 0, ItemTuning::MaxGold);
+        inv.version++;
+        recomputeAttributes(id);
+        h.attr.health = h.attr.maxHealth;
+        h.attr.mana = h.attr.maxMana;
+        feedback(id, Feedback::Restored);
+    }
+
     const GameData& data_;
     World world_;
     Random rng_;
+    Random lootRng_{0x10075EEDULL};
+    items::UidSource uids_;
+    std::vector<GroundItem> groundItems_;
+    std::vector<Npc> npcs_;
+    std::vector<int> requiredBosses_;
     S heroSpeed_{};
     int heroStatsIndex_ = 0;
     std::array<int, MaxHeroSlots> slotAbility_{};

@@ -18,6 +18,7 @@
 #include "andesite/client_game.hpp"
 #include "andesite/controller.hpp"
 #include "andesite/random.hpp"
+#include "andesite/ui.hpp"
 #include "bg/gfx.hpp"
 #include "bg/render.hpp"
 
@@ -341,6 +342,22 @@ public:
     void setController(const HeroController<S>* controller) { controller_ = controller; }
     /// Skinned characters (optional: without it they are capsules).
     void setArt(CharacterArt* art) { art_ = art; }
+    /// The in-game UI, drawn over the world (optional: without it a plain HUD).
+    void setUi(GameUi<S>* ui) { ui_ = ui; }
+
+    /// The town NPC drawn under a pixel.
+    std::optional<int> npcAt(int px, int py) const override {
+        if (!hasCamera_) return std::nullopt;
+        for (const DrawnNpc& n : drawnNpcs_) {
+            const auto foot = camera_.worldToScreen({n.x, 0, n.y}, width_, height_);
+            const auto head = camera_.worldToScreen({n.x, n.height, n.y}, width_, height_);
+            if (!foot || !head) continue;
+            const float halfWidth = std::max((foot->y - head->y) * 0.3f, 14.0f);
+            const float x = static_cast<float>(px), y = static_cast<float>(py);
+            if (x >= foot->x - halfWidth && x <= foot->x + halfWidth && y >= head->y - 6 && y <= foot->y + 6) return n.npc;
+        }
+        return std::nullopt;
+    }
 
     /// The living enemy drawn under a pixel: its capsule's screen rectangle, nearest first.
     std::optional<uint16_t> enemyAt(int px, int py) const override {
@@ -456,6 +473,8 @@ public:
             for (const DrawItem& item : gate) r.drawMesh(mesh(item.shape), item.matrix, item.color, item.emissive);
         }
         drawEnemies(r, *latest, previous, alpha, nowMs, dt);
+        drawGroundItems(r, *latest, nowMs);
+        drawNpcs(r, *world, *latest, dt);
         drawProjectiles(r, *latest, sinceSnapshot);
         drawEffects(r, *latest, sinceSnapshot, nowMs);
         for (int id = 0; id < Config::MaxPlayers; id++) {
@@ -487,7 +506,12 @@ public:
             drawHero(r, x, y, facing, color, h.dead);
         }
 
-        drawHud(r, *latest, nowMs);
+        if (ui_ != nullptr) {
+            ui_->reveal(region, Motion<S>::toPoint(me.position));
+            ui_->render(r, *latest, nowMs, itemAnchors_, npcAnchors_);
+        } else {
+            drawHud(r, *latest, nowMs);
+        }
 
         // Fade in after travelling.
         const uint32_t sinceTravel = nowMs - game_.lastTravelAt();
@@ -512,6 +536,75 @@ private:
         case view::Shape::Cylinder: return cylinder_;
         case view::Shape::Sphere: return sphere_;
         default: return cube_;
+        }
+    }
+
+    struct DrawnNpc {
+        int npc;
+        float x, y, height;
+    };
+
+    /// Items lying on the floor: a small block in the base's colour (gold glints), and its label anchor.
+    void drawGroundItems(bg::IRenderer& r, const Snapshot& latest, uint32_t nowMs) {
+        using view::Mat4;
+        itemAnchors_.clear();
+        const ItemsDef& d = game_.data().items();
+        for (const SnapshotGroundItem& g : latest.groundItems) {
+            const float x = static_cast<float>(g.x), y = static_cast<float>(g.y);
+            bg::Color color{150, 150, 150, 255};
+            float size = 14, emissive = 0.15f;
+            if (g.item.kind == ItemKind::Gold) {
+                color = {230, 185, 60, 255};
+                size = 9;
+                emissive = 0.35f + 0.15f * std::sin(static_cast<float>(nowMs) / 200.0f + static_cast<float>(g.id));
+            } else if (g.item.kind == ItemKind::Potion && g.item.base >= 0) {
+                color = view::toDisplay(d.potions[static_cast<size_t>(g.item.base)].color, 0.2f);
+                size = 10;
+                emissive = 0.4f;
+            } else if (g.item.base >= 0) {
+                color = view::toDisplay(d.bases[static_cast<size_t>(g.item.base)].color, 0.05f);
+                if (g.item.rarity == ItemRarity::Unique) emissive = 0.45f;
+            }
+            const float yaw = static_cast<float>(g.id % 16) * 0.39f;
+            r.drawMesh(cube_, Mat4::translation({x, size * 0.5f, y}) * Mat4::rotationY(yaw) * Mat4::scaling({size * 1.6f, size, size}), color, emissive);
+            ScreenAnchor a;
+            a.id = g.id;
+            if (const auto p = camera_.worldToScreen({x, size + 26, y}, width_, height_)) {
+                a.x = p->x;
+                a.y = p->y;
+                a.onScreen = p->x > -100 && p->y > -40 && p->x < static_cast<float>(width_) + 100 && p->y < static_cast<float>(height_) + 40;
+            }
+            itemAnchors_.push_back(a);
+        }
+    }
+
+    /// Ciotin and his helper in town (skinned, else capsules), with their name anchors.
+    void drawNpcs(bg::IRenderer& r, const World& world, const Snapshot& latest, float dt) {
+        drawnNpcs_.clear();
+        npcAnchors_.clear();
+        if (game_.localHero().region != 0) return;
+        const auto& defs = game_.data().npcs();
+        const int hovered = controller_ != nullptr ? controller_->hoveredNpc() : -1;
+        for (const SnapshotNpc& n : latest.npcs) {
+            if (n.npc >= defs.size()) continue;
+            const NpcDef& def = defs[n.npc];
+            const Point at = world.hubLocal(static_cast<int>(roundNum(def.position.x)), static_cast<int>(roundNum(def.position.y)));
+            const CharacterStats& c = game_.data().character(def.character);
+            const float x = static_cast<float>(at.x), y = static_cast<float>(at.y);
+            const float facing = view::radians(view::toFloat(def.yaw));
+            const float height = static_cast<float>(c.halfHeight()) * 2 - 20;
+            drawnNpcs_.push_back({n.npc, x, y, height});
+            const bool lit = hovered == n.npc;
+            if (!drawCharacter(r, 3000 + n.npc, c, c.mesh, x, y, facing, dt, false, n.action, n.actionSeq, {255, 255, 255, 255}, lit ? 0.25f : 0.0f, false))
+                drawCapsule(r, x, y, facing, static_cast<float>(c.radius()), height, lit ? bg::Color{220, 190, 140, 255} : bg::Color{150, 125, 90, 255}, 0.1f);
+            ScreenAnchor a;
+            a.id = n.npc;
+            if (const auto p = camera_.worldToScreen({x, height + 30, y}, width_, height_)) {
+                a.x = p->x;
+                a.y = p->y;
+                a.onScreen = true;
+            }
+            npcAnchors_.push_back(a);
         }
     }
 
@@ -621,6 +714,12 @@ private:
                 add(static_cast<float>(p.position.x), 200, static_cast<float>(p.position.y), view::linear(p.color), T::PortalCandela, T::PortalRadius);
         for (const SnapshotPortal& p : latest.townPortals)
             if (p.region == region.index) add(static_cast<float>(p.x), 200, static_cast<float>(p.y), {0.1f, 0.4f, 1.0f}, T::PortalCandela, T::PortalRadius);
+        if (region.kind == RegionKind::Hub)
+            for (const NpcDef& n : game_.data().npcs()) {
+                // The NPC's ember (the original's point light by the vendor), in hub coordinates.
+                const Point at = world.hubLocal(static_cast<int>(roundNum(n.position.x) + roundNum(n.emberX)), static_cast<int>(roundNum(n.position.y) + roundNum(n.emberY)));
+                add(static_cast<float>(at.x), view::toFloat(n.emberZ), static_cast<float>(at.y), view::linear(n.emberColor), T::TorchCandela, T::TorchRadius);
+            }
         const auto& chars = game_.data().characters();
         for (const SnapshotEnemy& e : latest.enemies) {
             const CharacterStats& c = chars[e.character];
@@ -806,6 +905,9 @@ private:
     int sceneRegion_ = -1;
     std::vector<view::DrawItem> scene_;
     std::vector<DrawnEnemy> drawn_;
+    std::vector<DrawnNpc> drawnNpcs_;
+    std::vector<ScreenAnchor> itemAnchors_, npcAnchors_;
+    GameUi<S>* ui_ = nullptr;
     struct SeenAction {
         uint8_t seq = 0;
         uint32_t at = 0;

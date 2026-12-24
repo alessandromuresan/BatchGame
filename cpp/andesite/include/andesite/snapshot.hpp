@@ -12,14 +12,15 @@
 #include <vector>
 
 #include "andesite/command.hpp"
+#include "andesite/items.hpp"
 #include "andesite/wire.hpp"
 
 namespace andesite {
 
-constexpr uint16_t GameVersion = 2;
+constexpr uint16_t GameVersion = 3;
 
 /// What a character is visibly doing (animation and sound on clients).
-enum class Action : uint8_t { None, Attack, Cast, Nova, Heal, Hit, Death, ChargeWindup, Charge, Summon };
+enum class Action : uint8_t { None, Attack, Cast, Nova, Heal, Hit, Death, ChargeWindup, Charge, Summon, Drink, Greet };
 
 const char* actionName(Action a);
 
@@ -38,6 +39,7 @@ struct SnapshotHero {
     int32_t pushY = 0;
     uint16_t facing = 0;
     uint8_t look = 0;
+    uint8_t level = 1; // everyone sees everyone's level (party frames)
     uint16_t health = 0; // rounded up: 0 only when dead
     uint16_t maxHealth = 0;
     uint16_t mana = 0;
@@ -53,6 +55,36 @@ struct SnapshotSelf {
     std::array<uint16_t, MaxHeroSlots> cooldownTotal{};
     std::array<uint8_t, MaxHeroSkills> skillRanks{};
     uint16_t respawnTicks = 0;
+    // Progression (the character panel).
+    uint32_t xp = 0;
+    uint8_t statPoints = 0;
+    uint8_t skillPoints = 0;
+    std::array<uint16_t, NumHeroStats> stats{};
+    uint16_t damageBonus = 0; // flat damage added to every damaging ability
+    uint16_t armor = 0;
+    bool gameComplete = false; // every required boss slain
+    std::vector<uint8_t> defeatedBosses; // character indices (the save keeps them)
+    // Items (owner only, like the original's COND_OwnerOnly bag).
+    std::vector<Item> bag;
+    std::array<Item, ItemTuning::NumEquipSlots> equipped{};
+    std::vector<BeltSlot> belt;
+    uint32_t gold = 0;
+};
+
+/// An item lying on the ground (the original's AASItemPickup).
+struct SnapshotGroundItem {
+    uint16_t id = 0;
+    int32_t x = 0; // uu
+    int32_t y = 0;
+    Item item;
+};
+
+/// A town NPC (hub only): what it is doing, and a vendor's stock.
+struct SnapshotNpc {
+    uint8_t npc = 0; // GameData::npcs() index
+    Action action = Action::None;
+    uint8_t actionSeq = 0;
+    std::vector<Item> stock;
 };
 
 struct SnapshotEnemy {
@@ -109,6 +141,8 @@ struct Snapshot {
     std::vector<SnapshotProjectile> projectiles;
     std::vector<SnapshotEffect> effects;
     std::vector<SnapshotPortal> townPortals;
+    std::vector<SnapshotGroundItem> groundItems;
+    std::vector<SnapshotNpc> npcs;
 };
 
 inline size_t writeSnapshot(const Snapshot& s, std::span<uint8_t> dest) {
@@ -126,6 +160,7 @@ inline size_t writeSnapshot(const Snapshot& s, std::span<uint8_t> dest) {
         w.i32(h.pushY);
         w.u16(h.facing);
         w.u8(h.look);
+        w.u8(h.level);
         w.u16(h.health);
         w.u16(h.maxHealth);
         w.u16(h.mana);
@@ -139,6 +174,24 @@ inline size_t writeSnapshot(const Snapshot& s, std::span<uint8_t> dest) {
     }
     for (uint8_t r : s.self.skillRanks) w.u8(r);
     w.u16(s.self.respawnTicks);
+    w.u32(s.self.xp);
+    w.u8(s.self.statPoints);
+    w.u8(s.self.skillPoints);
+    for (uint16_t v : s.self.stats) w.u16(v);
+    w.u16(s.self.damageBonus);
+    w.u16(s.self.armor);
+    w.u8(s.self.gameComplete ? 1 : 0);
+    w.u8(static_cast<uint32_t>(s.self.defeatedBosses.size()));
+    for (uint8_t b : s.self.defeatedBosses) w.u8(b);
+    w.u32(s.self.gold);
+    w.u8(static_cast<uint32_t>(s.self.belt.size()));
+    for (const BeltSlot& b : s.self.belt) {
+        w.i16(b.potion);
+        w.u8(b.count);
+    }
+    for (const Item& item : s.self.equipped) writeItem(w, item);
+    w.u8(static_cast<uint32_t>(s.self.bag.size()));
+    for (const Item& item : s.self.bag) writeItem(w, item);
 
     w.u16(static_cast<uint32_t>(s.enemies.size()));
     for (const SnapshotEnemy& e : s.enemies) {
@@ -183,6 +236,21 @@ inline size_t writeSnapshot(const Snapshot& s, std::span<uint8_t> dest) {
         w.i32(p.x);
         w.i32(p.y);
     }
+    w.u16(static_cast<uint32_t>(s.groundItems.size()));
+    for (const SnapshotGroundItem& g : s.groundItems) {
+        w.u16(g.id);
+        w.i32(g.x);
+        w.i32(g.y);
+        writeItem(w, g.item);
+    }
+    w.u8(static_cast<uint32_t>(s.npcs.size()));
+    for (const SnapshotNpc& n : s.npcs) {
+        w.u8(n.npc);
+        w.u8(static_cast<uint8_t>(n.action));
+        w.u8(n.actionSeq);
+        w.u8(static_cast<uint32_t>(n.stock.size()));
+        for (const Item& item : n.stock) writeItem(w, item);
+    }
     return w.ok() ? w.size() : 0;
 }
 
@@ -205,6 +273,7 @@ inline bool readSnapshot(std::span<const uint8_t> src, Snapshot& out) {
             h.pushY = r.i32();
             h.facing = r.u16();
             h.look = r.u8();
+            h.level = r.u8();
             h.health = r.u16();
             h.maxHealth = r.u16();
             h.mana = r.u16();
@@ -220,6 +289,26 @@ inline bool readSnapshot(std::span<const uint8_t> src, Snapshot& out) {
     }
     for (uint8_t& rank : out.self.skillRanks) rank = r.u8();
     out.self.respawnTicks = r.u16();
+    out.self.xp = r.u32();
+    out.self.statPoints = r.u8();
+    out.self.skillPoints = r.u8();
+    for (uint16_t& v : out.self.stats) v = r.u16();
+    out.self.damageBonus = r.u16();
+    out.self.armor = r.u16();
+    out.self.gameComplete = r.u8() != 0;
+    out.self.defeatedBosses.resize(r.u8());
+    for (uint8_t& b : out.self.defeatedBosses) b = r.u8();
+    out.self.gold = r.u32();
+    out.self.belt.resize(std::min<size_t>(r.u8(), ItemTuning::MaxBeltSlots));
+    for (BeltSlot& b : out.self.belt) {
+        b.potion = r.i16();
+        b.count = r.u8();
+    }
+    for (Item& item : out.self.equipped)
+        if (!readItem(r, item)) return false;
+    out.self.bag.resize(r.u8());
+    for (Item& item : out.self.bag)
+        if (!readItem(r, item)) return false;
 
     out.enemies.resize(r.u16());
     for (SnapshotEnemy& e : out.enemies) {
@@ -270,6 +359,22 @@ inline bool readSnapshot(std::span<const uint8_t> src, Snapshot& out) {
         p.x = r.i32();
         p.y = r.i32();
     }
+    out.groundItems.resize(r.u16());
+    for (SnapshotGroundItem& g : out.groundItems) {
+        g.id = r.u16();
+        g.x = r.i32();
+        g.y = r.i32();
+        if (!readItem(r, g.item)) return false;
+    }
+    out.npcs.resize(r.u8());
+    for (SnapshotNpc& n : out.npcs) {
+        n.npc = r.u8();
+        n.action = static_cast<Action>(r.u8());
+        n.actionSeq = r.u8();
+        n.stock.resize(r.u8());
+        for (Item& item : n.stock)
+            if (!readItem(r, item)) return false;
+    }
     return r.ok();
 }
 
@@ -285,13 +390,15 @@ inline const char* actionName(Action a) {
     case Action::ChargeWindup: return "ChargeWindup";
     case Action::Charge: return "Charge";
     case Action::Summon: return "Summon";
+    case Action::Drink: return "Drink";
+    case Action::Greet: return "Greet";
     }
     return "";
 }
 
 /// The ability's characters.json Animations key -> Action.
 inline Action actionFromName(const std::string& name) {
-    for (int i = 1; i <= static_cast<int>(Action::Summon); i++)
+    for (int i = 1; i <= static_cast<int>(Action::Greet); i++)
         if (name == actionName(static_cast<Action>(i))) return static_cast<Action>(i);
     return Action::None;
 }
@@ -303,11 +410,63 @@ enum class ServerMessage : uint8_t {
     Traveled = 2,   // [region u8]: the hero arrived somewhere new (fade, portal sound)
     BossSlain = 3,  // [character u8]: victory banner for everyone
     HeroDied = 4,   // []: the local hero died (death screen until respawn)
+    Feedback = 5,   // [Feedback u8][arg u8]: a request's outcome (sound, message)
+    GameComplete = 6, // []: the local hero has slain every required boss (the ending)
 };
 
+/// Outcomes the client hears about (the original's Client_PlaySound calls).
+enum class Feedback : uint8_t {
+    None,
+    BagFull,     // "UI.Full"
+    NoGold,      // "Shop.NoGold"
+    Bought,      // "Shop.Buy"
+    Sold,        // "Shop.Sell"
+    PickedUp,    // "Item.PickUp"
+    PickedUpGold,
+    PickedUpPotion,
+    Drank,
+    LevelUp,     // arg: the new level
+    Restored,    // the character save was applied
+};
+
+/// Requests sent on the reliable channel: [type u8][small u8][arg u32] (Restore: the save).
 enum class ClientMessage : uint8_t {
     None = 0,
+    Restore = 1,    // the character save (once, right after joining)
+    PickUp = 2,     // arg: ground item id
+    Equip = 3,      // arg: item uid
+    Unequip = 4,    // small: equipment slot
+    Drop = 5,       // arg: item uid
+    UsePotion = 6,  // small: belt slot
+    SpendStat = 7,  // small: HeroStat
+    SpendSkill = 8, // small: skill index (0-based)
+    Buy = 9,        // small: npc, arg: item uid
+    BuyPotion = 10, // small: npc, arg: potion index
+    Sell = 11,      // small: npc, arg: item uid
+    Greet = 12,     // small: npc
 };
+
+struct ClientRequest {
+    ClientMessage type = ClientMessage::None;
+    uint8_t small = 0;
+    uint32_t arg = 0;
+};
+
+inline std::vector<uint8_t> encodeRequest(const ClientRequest& r) {
+    MessageWriter m;
+    m.u8(static_cast<uint8_t>(r.type));
+    m.u8(r.small);
+    m.u32(r.arg);
+    return {m.bytes().begin(), m.bytes().end()};
+}
+
+inline bool decodeRequest(std::span<const uint8_t> bytes, ClientRequest& out) {
+    Reader r(bytes);
+    out.type = static_cast<ClientMessage>(r.u8());
+    out.small = r.u8();
+    out.arg = r.u32();
+    return r.ok();
+}
 
 struct Welcome {
     uint16_t gameVersion = GameVersion;

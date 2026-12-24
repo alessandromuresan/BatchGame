@@ -121,6 +121,7 @@ public:
         frame_.reset();
         source_.fillFrame(frame_);
         client.processFrame(frame_);
+        for (const auto& m : game.takeOutgoing()) client.sendMessage(m);
     }
 
     ScriptedInput input;

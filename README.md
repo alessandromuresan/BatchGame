@@ -164,7 +164,7 @@ same scalar template as the shooter, so it runs in fixed point and contains no f
   life and mana, and the viewer's own cooldowns.
 - **View.** `andesite/view.hpp` rebuilds each region from UE basic shapes, as the original's
   region actor did, and uses the original's camera (1600 uu boom, pitch -55, yaw 45, 45 degree FOV).
-  A placeholder HUD shows life and mana bars and skill slots with cooldowns.
+  Ground items are small blocks in their base's colour. Ciotin and his helper stand in town.
 - **Characters.** `andesite/assets/` holds the original's generated characters and the Quaternius
   animation libraries (CC0). The engine reads them with its own `.glb` loader (`bg/gltf.hpp`) and
   plays them with `bg/skeleton.hpp`: a skeleton, clips bound to it by joint name, and joint
@@ -183,6 +183,35 @@ same scalar template as the shooter, so it runs in fixed point and contains no f
 
   The original also used Lumen global illumination. To stand in for it, the falloff near each
   light is softened and portals get a small light of their own.
+- **Items and progression.** `andesite/items.hpp` ports the original's item generator. Rolls use
+  integer thousandths, so every machine gets the same item:
+  - rarities, implicit stats, magic prefixes and suffixes, rare names and uniques;
+  - potions, gold and prices.
+
+  Enemies drop loot and share experience with the heroes near them, as in the original. Levels
+  give stat and skill points. The hero has a bag, nine equipment slots (two rings), a potion belt
+  that heals over the potion's duration, and gold. Equipment and stats feed the attributes. Ciotin
+  sells a restocking stock and potions, and buys items back. Slaying every level's boss completes
+  the game and shows the ending.
+
+  All of this is server side. The client asks for things with reliable messages (pick up, equip,
+  drink, buy, spend a point), and the server checks range, gold and room before doing them.
+- **Saves.** The client keeps the character in `saves/NAME.sav` beside the program
+  (`--character NAME`). It writes the file every 5 s when something changed, and on exit. On
+  joining it sends the save, and the server sanitizes it the way the original did: levels,
+  points, stats, gold and items are clamped to what is possible. Automated runs and `--no-save`
+  write nothing.
+- **UI.** `andesite/ui.hpp` ports the original's widgets. They are drawn with the engine's
+  built-in pixel font (`bg/font.hpp`) through the renderer's new textured overlay:
+  - the life and mana globes, skill icons with a skill picker, the belt, the XP bar and a
+    target bar;
+  - item labels on the ground (they stack, and clicking one walks there and picks it up);
+  - the inventory (I), character panel (C), shop (click Ciotin), automap (Tab), menu (Esc) and
+    ending screen;
+  - tooltips, banners and messages.
+
+  The UI takes input before the world, so a click on a panel never walks the hero. The belt
+  keys are 1-4.
 
 ```sh
 cpp/build/andesite host --bots 2                 # click to walk; the portals lead to the levels
@@ -190,6 +219,8 @@ cpp/build/andesite host --record run --seed 7
 cpp/build/andesite replay-server run.server.bgj --seed 7
 cpp/build/andesite host --start-region 6 --autoplay 5   # watch a bot fight in a dungeon
 cpp/build/andesite host --start-region 6 --spawn Husk,Brute,Slinger   # an arena
+cpp/build/andesite host --character Zalmo        # play (and save) the character "Zalmo"
+cpp/build/andesite host --no-save --ui shop      # walk to Ciotin and open his shop
 ```
 
 ## Known simplifications

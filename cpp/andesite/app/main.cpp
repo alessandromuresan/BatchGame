@@ -18,6 +18,7 @@
 #include "andesite/bot.hpp"
 #include "andesite/client_game.hpp"
 #include "andesite/controller.hpp"
+#include "andesite/save.hpp"
 #include "andesite/simulation.hpp"
 #include "andesite/view.hpp"
 #include "bg/client.hpp"
@@ -45,16 +46,22 @@ constexpr const char* Usage = R"(usage:
 options:
   --data DIR          tuning data (default: andesite/data, searched upward from here)
   --demo              demo build rules (demo.json: only its levels open)
+  --character NAME    the character save to play (saves/NAME.sav beside the program; default Character)
+  --no-save           start a fresh hero and write nothing (automated runs never save)
 debugging:
   --frames N          stop after N frames
   --screenshot FILE   save the last frame as PNG (with --frames)
   --no-vsync          do not pace frames to the display
   --walk X,Y          the local hero clicks this hub-local point once connected (visual checks)
+  --ui LIST           open these at start: inventory,character,automap,menu,shop (shop: walk to the vendor)
   --autoplay SEED     a bot plays the windowed client (visual checks; pointer in world units)
   --spawn A,B,...      with --start-region: these enemies appear around the first hero
   --start-region N    heroes join in region N with every skill (pass it to replay-server too)
 --record NAME writes NAME.server.bgj and/or NAME.client.bgj
 )";
+
+/// Panels the windowed client opens at start (the --ui debugging aid).
+std::string uiOpen;
 
 struct Options {
     std::string mode = "host";
@@ -73,6 +80,8 @@ struct Options {
     int startRegion = 0;
     std::vector<std::string> spawn;
     std::optional<uint32_t> autoplay;
+    std::string character = "Character";
+    bool noSave = false;
 
     std::optional<std::string> journalPath(const char* role) const {
         if (!record) return std::nullopt;
@@ -113,6 +122,9 @@ Options parse(int argc, char** argv) {
             }
         }
         else if (arg == "--autoplay") o.autoplay = static_cast<uint32_t>(std::stoul(value()));
+        else if (arg == "--character") o.character = value();
+        else if (arg == "--no-save") o.noSave = true;
+        else if (arg == "--ui") uiOpen = value();
         else if (arg == "--walk") {
             const std::string v = value();
             const auto comma = v.find(',');
@@ -204,11 +216,18 @@ struct ClientParts {
     andesite::GameView<S> view;
     andesite::DirectPicker direct;
     andesite::HeroController<S> controller;
+    /// The in-game UI: people only (bots point in region units, not pixels).
+    std::optional<andesite::GameUi<S>> ui;
 
     ClientParts(const andesite::GameData& data, bool directPointer)
         : game(data), view(game, WindowWidth, WindowHeight),
           controller(game, directPointer ? static_cast<const andesite::IGroundPicker&>(direct) : static_cast<const andesite::IGroundPicker&>(view)) {
         view.setController(&controller);
+        if (!directPointer) {
+            ui.emplace(game, controller);
+            view.setUi(&*ui);
+            ui->debugOpen(uiOpen);
+        }
     }
 };
 
@@ -223,6 +242,54 @@ andesite::CharacterArt* sharedArt() {
     return art.get();
 }
 
+/// The local character save (the original's ASCharacterSaves): loaded before joining, written
+/// every few seconds when it changed, and when leaving.
+class CharacterStore {
+public:
+    explicit CharacterStore(std::filesystem::path path) : path_(std::move(path)) {}
+
+    std::optional<andesite::CharacterSave> load() const {
+        std::ifstream in(path_, std::ios::binary);
+        if (!in) return std::nullopt;
+        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        andesite::CharacterSave save;
+        if (!andesite::readSave(bytes, save)) {
+            std::cout << "[client] character save " << path_.string() << " unreadable or from a newer version; starting fresh\n";
+            return std::nullopt;
+        }
+        std::cout << "[client] loaded " << path_.string() << ": level " << save.level << ", " << save.bag.size() << " items\n";
+        return save;
+    }
+
+    void maybeSave(const andesite::ClientGame<S>& game, uint32_t now, bool force) {
+        if (!force && now - lastCheck_ < 5000) return;
+        lastCheck_ = now;
+        const auto save = game.currentSave();
+        if (!save) return;
+        const auto bytes = andesite::encodeSave(*save);
+        if (bytes == lastSaved_) return;
+        std::error_code ec;
+        std::filesystem::create_directories(path_.parent_path(), ec);
+        const auto temp = path_.string() + ".tmp";
+        {
+            std::ofstream out(temp, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            if (!out) return;
+        }
+        std::filesystem::rename(temp, path_, ec);
+        if (ec) return;
+        lastSaved_ = bytes;
+        std::cout << "[client] saved " << path_.string() << ": level " << save->level << ", " << save->bag.size() << " bag items\n";
+    }
+
+private:
+    std::filesystem::path path_;
+    uint32_t lastCheck_ = 0;
+    std::vector<uint8_t> lastSaved_;
+};
+
+std::filesystem::path savesDir;
+
 /// One client: ledger -> controller -> generic client -> client game -> (optional) window.
 class ClientMachine {
 public:
@@ -231,7 +298,15 @@ public:
           replay_(replay) {
         if (window != nullptr) parts.view.setArt(sharedArt());
     }
-    ~ClientMachine() { client_.disconnect(); }
+    ~ClientMachine() {
+        if (store_) store_->maybeSave(parts_.game, clock_.nowMs(), true);
+        client_.disconnect();
+    }
+    /// Play this character (and keep its save up to date).
+    void useCharacter(std::unique_ptr<CharacterStore> store) {
+        store_ = std::move(store);
+        parts_.game.setCharacter(store_->load());
+    }
     ClientMachine(const ClientMachine&) = delete;
     ClientMachine& operator=(const ClientMachine&) = delete;
 
@@ -240,27 +315,32 @@ public:
     bool step() {
         frame_.reset();
         if (!source_.fillFrame(frame_)) return false;
-        bool quit = wantsToQuit(frame_);
+        // With the UI, Escape opens its menu and "Leave Game" quits; without it Escape quits.
+        const bool hasUi = parts_.ui.has_value();
+        bool quit = wantsToQuit(frame_, !hasUi);
         if (replay_) {
             if (window_ != nullptr) {
                 windowEvents_.reset();
                 window_->poll(windowEvents_, 0);
-                quit = quit || wantsToQuit(windowEvents_);
+                quit = quit || wantsToQuit(windowEvents_, true);
             }
             paceToRecording(frame_.frameTime());
         }
         client_.processFrame(frame_);
+        for (const auto& message : parts_.game.takeOutgoing()) client_.sendMessage(message);
+        if (store_) store_->maybeSave(parts_.game, frame_.frameTime(), false);
         if (window_ != nullptr) parts_.view.render(*window_, frame_.frameTime());
+        if (hasUi && parts_.ui->quitRequested()) quit = true;
         return !quit && client_.state() != bg::ConnectionState::Rejected;
     }
 
 private:
-    static bool wantsToQuit(const bg::FrameEventBuffer& frame) {
+    static bool wantsToQuit(const bg::FrameEventBuffer& frame, bool escapeQuits) {
         for (const bg::Event& e : frame.events()) {
             if (e.type == bg::EventType::Quit) return true;
             if (e.type == bg::EventType::Key) {
                 const auto key = bg::asKey(e);
-                if (key.key == bg::Key::Escape && key.down) return true;
+                if (escapeQuits && key.key == bg::Key::Escape && key.down) return true;
             }
         }
         return false;
@@ -304,6 +384,7 @@ private:
     bg::FrameEventBuffer windowEvents_{64, 1024};
     std::optional<uint32_t> replayRealStart_;
     uint32_t replayRecordedStart_ = 0;
+    std::unique_ptr<CharacterStore> store_;
 };
 
 /// Clicks one hub-local point once the hero exists (the --walk debugging aid). Its events go
@@ -375,6 +456,12 @@ std::vector<std::unique_ptr<LiveClient>> makeBots(const andesite::GameData& data
     return bots;
 }
 
+/// A person's client plays its saved character; automated runs (--autoplay, --walk) never save.
+void useCharacter(const Options& o, LiveClient& client) {
+    if (o.noSave || o.autoplay || o.walk || o.startRegion > 0) return;
+    client.machine.useCharacter(std::make_unique<CharacterStore>(savesDir / (o.character + ".sav")));
+}
+
 template <class BeforeClient>
 void runFrames(const Options& o, ClientMachine& client, bg::sdl::SdlPlatform& window, BeforeClient beforeClient) {
     for (int frame = 0; o.frames == 0 || frame < o.frames; frame++) {
@@ -392,6 +479,7 @@ int runHost(const Options& o, const andesite::GameData& data) {
     LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"), o.startRegion, o.spawn);
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - host :" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
     LiveClient client(data, clock, "127.0.0.1", o.port, &window, o.journalPath("client"), o.autoplay, o.walk);
+    useCharacter(o, client);
     auto bots = makeBots(data, clock, o.port, o.bots);
     runFrames(o, client.machine, window, [&] {
         server.machine.step();
@@ -426,6 +514,7 @@ int runClient(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - " + o.host + ":" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
     LiveClient client(data, clock, o.host, o.port, &window, o.journalPath("client"), o.autoplay, o.walk);
+    useCharacter(o, client);
     runFrames(o, client.machine, window, [] {});
     return 0;
 }
@@ -461,6 +550,11 @@ int main(int argc, char** argv) {
         const Options o = parse(argc, argv);
         const std::string dataDir = findDataDir(o, argv[0]);
         assetsDir = (std::filesystem::path(dataDir).parent_path() / "assets").string();
+        {
+            std::error_code ec;
+            const auto exe = std::filesystem::absolute(argv[0], ec);
+            savesDir = (ec ? std::filesystem::current_path() : exe.parent_path()) / "saves";
+        }
         andesite::GameData data = andesite::GameData::load(dataDir);
         data.setDemoActive(o.demo);
         if (o.mode == "host") return runHost(o, data);

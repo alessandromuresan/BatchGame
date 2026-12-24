@@ -27,6 +27,8 @@ public:
     void drawSkinned(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color tint, float emissive);
     void drawSkinnedSilhouette(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color color);
     void setLighting(const gfx::Lighting& lighting);
+    TextureId uploadTexture(const gfx::Image& image);
+    void drawImage(TextureId texture, float x, float y, float width, float height, float u0, float v0, float u1, float v1, Color tint);
     void fillRect(float x, float y, float width, float height, Color color);
     void fillCircle(float centerX, float centerY, float radius, Color color);
     /// Draws the overlay. Call before swapping buffers.

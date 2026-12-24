@@ -40,6 +40,8 @@ public:
     void drawSkinned(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color tint, float emissive) override;
     void drawSkinnedSilhouette(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color color) override;
     void setLighting(const gfx::Lighting& lighting) override;
+    TextureId uploadTexture(const gfx::Image& image) override;
+    void drawImage(TextureId texture, float x, float y, float width, float height, float u0, float v0, float u1, float v1, Color tint) override;
     void fillRect(float x, float y, float width, float height, Color color) override;
     void fillCircle(float centerX, float centerY, float radius, Color color) override;
     void endFrame() override;

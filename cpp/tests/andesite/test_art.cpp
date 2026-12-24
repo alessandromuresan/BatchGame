@@ -32,6 +32,8 @@ public:
     void drawSkinned(bg::MeshId, const bg::gfx::Mat4&, std::span<const bg::gfx::Mat4>, bg::Color, float) override {}
     void drawSkinnedSilhouette(bg::MeshId, const bg::gfx::Mat4&, std::span<const bg::gfx::Mat4>, bg::Color) override {}
     void setLighting(const bg::gfx::Lighting&) override {}
+    bg::TextureId uploadTexture(const bg::gfx::Image&) override { return 1; }
+    void drawImage(bg::TextureId, float, float, float, float, float, float, float, float, bg::Color) override {}
     void fillRect(float, float, float, float, bg::Color) override {}
     void fillCircle(float, float, float, bg::Color) override {}
     void endFrame() override {}
