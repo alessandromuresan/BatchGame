@@ -19,7 +19,7 @@ function(batchgame_warnings target)
 endfunction()
 
 # ---- engine: ledger, journal, generic client/server, interfaces (no OS, no SDL) -----------
-add_library(bg_engine engine/src/ledger.cpp engine/src/net.cpp engine/src/gfx.cpp engine/src/grid.cpp)
+add_library(bg_engine engine/src/ledger.cpp engine/src/net.cpp engine/src/gfx.cpp engine/src/grid.cpp engine/src/json.cpp)
 target_include_directories(bg_engine PUBLIC engine/include)
 batchgame_warnings(bg_engine)
 
@@ -28,6 +28,12 @@ add_library(bg_shooter shooter/src/mapper.cpp)
 target_include_directories(bg_shooter PUBLIC shooter/include)
 target_link_libraries(bg_shooter PUBLIC bg_engine)
 batchgame_warnings(bg_shooter)
+
+# ---- andesite: the ARPG port (templated on the simulation scalar) ---------------------------
+add_library(bg_andesite andesite/src/data.cpp andesite/src/area_gen.cpp andesite/src/world.cpp)
+target_include_directories(bg_andesite PUBLIC andesite/include)
+target_link_libraries(bg_andesite PUBLIC bg_engine)
+batchgame_warnings(bg_andesite)
 
 # ---- OS platform: clock and UDP -------------------------------------------------------------
 add_library(bg_platform_os platform_os/src/os_platform.cpp)
@@ -61,6 +67,13 @@ if(BATCHGAME_BUILD_APP)
     target_link_options(batchgame PRIVATE -static) # runs without the MinGW runtime on PATH
   endif()
   batchgame_warnings(batchgame)
+
+  add_executable(andesite andesite/app/main.cpp)
+  target_link_libraries(andesite PRIVATE bg_andesite bg_platform_os bg_platform_sdl)
+  if(MINGW)
+    target_link_options(andesite PRIVATE -static)
+  endif()
+  batchgame_warnings(andesite)
 endif()
 
 # ---- tests ----------------------------------------------------------------------------------
@@ -76,8 +89,10 @@ if(BATCHGAME_BUILD_TESTS)
   target_include_directories(doctest_header SYSTEM INTERFACE ${doctest_SOURCE_DIR})
   add_library(doctest::doctest ALIAS doctest_header)
 
-  add_executable(bg_tests tests/test_main.cpp tests/test_fixed.cpp tests/test_ledger.cpp tests/test_gameplay.cpp tests/test_cross.cpp tests/test_3d.cpp tests/test_net.cpp tests/test_world.cpp)
-  target_link_libraries(bg_tests PRIVATE bg_shooter doctest::doctest)
+  add_executable(bg_tests tests/test_main.cpp tests/test_fixed.cpp tests/test_ledger.cpp tests/test_gameplay.cpp tests/test_cross.cpp tests/test_3d.cpp tests/test_net.cpp tests/test_world.cpp
+    tests/andesite/test_world.cpp tests/andesite/test_session.cpp)
+  target_link_libraries(bg_tests PRIVATE bg_shooter bg_andesite doctest::doctest)
+  target_compile_definitions(bg_tests PRIVATE ANDESITE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/andesite/data")
   if(MINGW)
     target_link_options(bg_tests PRIVATE -static)
   endif()

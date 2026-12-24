@@ -1,0 +1,327 @@
+{
+  "Characters": [
+    {
+      "Id": "Hero",
+      "DisplayName": "Jahmolxes",
+      "MaxHealth": 100,
+      "MaxMana": 60,
+      "ManaRegen": 2,
+      "StepDistance": 190,
+      "MoveSpeed": 560,
+      "Mesh": "/Game/Characters/SK_Hero",
+      "MeshVariants": [ "/Game/Characters/SK_Hero", "/Game/Characters/SK_Hero_Green", "/Game/Characters/SK_Hero_Blue", "/Game/Characters/SK_Hero_Linen" ],
+      "MeshScale": 1.0,
+      "MoveAnimSpeed": 470,
+      "Animations": {
+        "Idle": "Sword_Idle",
+        "Move": "Jog_Fwd_Loop",
+        "Attack": "Sword_Regular_A",
+        "Cast": "Spell_Simple_Shoot",
+        "Nova": "Sword_Heavy_Combo",
+        "Heal": "Consume",
+        "Hit": "Hit_Chest",
+        "Death": "Death01"
+      },
+      "AnimRates": {
+        "Attack": 1.1,
+        "Nova": 2.0,
+        "Heal": 1.5
+      }
+    },
+    {
+      "Id": "Husk",
+      "DisplayName": "Corrupted Husk",
+      "MaxHealth": 18,
+      "MoveSpeed": 320,
+      "AttackRange": 110,
+      "AggroRadius": 1000,
+      "CorpseLifeSpan": 6,
+      "Mesh": "/Game/Characters/SK_Husk",
+      "MeshScale": 1.0,
+      "MoveAnimSpeed": 200,
+      "Animations": {
+        "Idle": "Zombie_Idle_Loop",
+        "Move": "Zombie_Walk_Fwd_Loop",
+        "Attack": "Zombie_Scratch",
+        "Hit": "Hit_Chest",
+        "Death": "Death01"
+      },
+      "AnimRates": {
+        "Attack": 1.6
+      },
+      "DropChance": 0.2,
+      "Behavior": "Melee",
+      "PackMin": 2,
+      "PackMax": 3,
+      "DamageScale": 1.0,
+      "Xp": 10
+    },
+    {
+      "Id": "Caster",
+      "DisplayName": "Drowned Oracle",
+      "MaxHealth": 14,
+      "MoveSpeed": 280,
+      "AttackRange": 750,
+      "AggroRadius": 1100,
+      "CorpseLifeSpan": 6,
+      "Mesh": "/Game/Characters/SK_Oracle",
+      "MeshScale": 1.05,
+      "MoveAnimSpeed": 180,
+      "Animations": {
+        "Idle": "Spell_Simple_Idle_Loop",
+        "Move": "Walk_Formal_Loop",
+        "Cast": "Spell_Simple_Shoot",
+        "Hit": "Hit_Head",
+        "Death": "Death01"
+      },
+      "DropChance": 0.35,
+      "Behavior": "Ranged",
+      "PackMin": 1,
+      "PackMax": 2,
+      "DamageScale": 1.0,
+      "Xp": 12
+    },
+    {
+      "Id": "Ghoul",
+      "DisplayName": "Drowned Ghoul",
+      "Behavior": "Melee",
+      "MaxHealth": 10,
+      "MoveSpeed": 470,
+      "AttackRange": 100,
+      "AggroRadius": 1000,
+      "CorpseLifeSpan": 6,
+      "DamageScale": 0.5,
+      "PackMin": 3,
+      "PackMax": 5,
+      "DropChance": 0.12,
+      "Mesh": "/Game/Characters/SK_Ghoul",
+      "MeshScale": 0.9,
+      "MoveAnimSpeed": 420,
+      "Animations": {
+        "Idle": "Crouch_Idle_Loop",
+        "Move": "Sprint_Loop",
+        "Attack": "Zombie_Scratch",
+        "Hit": "Hit_Chest",
+        "Death": "Death01"
+      },
+      "AnimRates": {
+        "Attack": 2.0
+      },
+      "Xp": 6
+    },
+    {
+      "Id": "Brute",
+      "DisplayName": "Thrall of Humbaba",
+      "Behavior": "Melee",
+      "MaxHealth": 60,
+      "MoveSpeed": 260,
+      "AttackRange": 140,
+      "AggroRadius": 1000,
+      "CorpseLifeSpan": 8,
+      "DamageScale": 1.6,
+      "PackMin": 1,
+      "PackMax": 1,
+      "DropChance": 0.45,
+      "Mesh": "/Game/Characters/SK_Brute",
+      "MeshScale": 1.3,
+      "MoveAnimSpeed": 200,
+      "Animations": {
+        "Idle": "Idle_Loop",
+        "Move": "Walk_Loop",
+        "Attack": "Punch_Cross",
+        "Hit": "Hit_Knockback",
+        "Death": "Death01"
+      },
+      "AnimRates": {
+        "Attack": 0.9
+      },
+      "Xp": 35
+    },
+    {
+      "Id": "Slinger",
+      "DisplayName": "Corrupted Slinger",
+      "Behavior": "Ranged",
+      "MaxHealth": 12,
+      "MoveSpeed": 330,
+      "AttackRange": 800,
+      "AggroRadius": 1100,
+      "CorpseLifeSpan": 6,
+      "DamageScale": 0.8,
+      "ProjectileColor": {
+        "R": 0.55,
+        "G": 0.5,
+        "B": 0.42,
+        "A": 1
+      },
+      "PackMin": 2,
+      "PackMax": 3,
+      "DropChance": 0.25,
+      "Mesh": "/Game/Characters/SK_Slinger",
+      "MeshScale": 1.0,
+      "MoveAnimSpeed": 260,
+      "Animations": {
+        "Idle": "Idle_Loop",
+        "Move": "Walk_Loop",
+        "Cast": "OverhandThrow",
+        "Hit": "Hit_Head",
+        "Death": "Death01"
+      },
+      "AnimRates": {
+        "Cast": 1.4
+      },
+      "Xp": 10
+    },
+    {
+      "Id": "Acolyte",
+      "DisplayName": "Acolyte of Ahriman",
+      "Behavior": "Ranged",
+      "MaxHealth": 20,
+      "MoveSpeed": 290,
+      "AttackRange": 800,
+      "AggroRadius": 1100,
+      "CorpseLifeSpan": 6,
+      "DamageScale": 1.2,
+      "ProjectileColor": {
+        "R": 1.0,
+        "G": 0.25,
+        "B": 0.05,
+        "A": 1
+      },
+      "PackMin": 1,
+      "PackMax": 3,
+      "DropChance": 0.4,
+      "Mesh": "/Game/Characters/SK_Acolyte",
+      "MeshScale": 1.05,
+      "MoveAnimSpeed": 180,
+      "Animations": {
+        "Idle": "Spell_Simple_Idle_Loop",
+        "Move": "Walk_Formal_Loop",
+        "Cast": "Spell_Simple_Shoot",
+        "Hit": "Hit_Head",
+        "Death": "Death01"
+      },
+      "Xp": 16
+    },
+    {
+      "Id": "Mummy",
+      "DisplayName": "Tomb Mummy",
+      "Behavior": "Melee",
+      "MaxHealth": 30,
+      "MoveSpeed": 230,
+      "AttackRange": 115,
+      "AggroRadius": 1000,
+      "CorpseLifeSpan": 6,
+      "DamageScale": 1.1,
+      "PackMin": 2,
+      "PackMax": 4,
+      "DropChance": 0.3,
+      "Mesh": "/Game/Characters/SK_Mummy",
+      "MeshScale": 1.05,
+      "MoveAnimSpeed": 170,
+      "Animations": {
+        "Idle": "Zombie_Idle_Loop",
+        "Move": "Zombie_Walk_Fwd_Loop",
+        "Attack": "Zombie_Scratch",
+        "Hit": "Hit_Chest",
+        "Death": "Death01"
+      },
+      "AnimRates": {
+        "Attack": 1.1
+      },
+      "Xp": 20
+    },
+    {
+      "Id": "Sentinel",
+      "DisplayName": "Rusted Sentinel",
+      "Behavior": "Melee",
+      "MaxHealth": 45,
+      "MoveSpeed": 300,
+      "AttackRange": 140,
+      "AggroRadius": 1000,
+      "CorpseLifeSpan": 8,
+      "DamageScale": 1.3,
+      "PackMin": 1,
+      "PackMax": 2,
+      "DropChance": 0.4,
+      "Mesh": "/Game/Characters/SK_Sentinel",
+      "MeshScale": 1.15,
+      "MoveAnimSpeed": 260,
+      "Animations": {
+        "Idle": "Sword_Idle",
+        "Move": "Walk_Loop",
+        "Attack": "Sword_Regular_B",
+        "Hit": "Hit_Chest",
+        "Death": "Death01"
+      },
+      "Xp": 28
+    },
+    {
+      "Id": "Humbaba",
+      "DisplayName": "Humbaba, Guardian of the Cedar Forest",
+      "Behavior": "Boss",
+      "MaxHealth": 900,
+      "StepDistance": 300,
+      "MoveSpeed": 240,
+      "AttackRange": 200,
+      "AggroRadius": 1700,
+      "CorpseLifeSpan": 60,
+      "DamageScale": 1.0,
+      "UniqueDrop": "HumbabasMask",
+      "DropCount": 4,
+      "DropChance": 1.0,
+      "Mesh": "/Game/Characters/SK_Humbaba",
+      "MeshScale": 2.4,
+      "GlowColor": { "R": 1.0, "G": 0.62, "B": 0.3, "A": 1 },
+      "GlowIntensity": 18,
+      "GlowRadius": 1100,
+      "CapsuleRadius": 95,
+      "CapsuleHalfHeight": 205,
+      "MoveAnimSpeed": 190,
+      "Animations": {
+        "Idle": "Idle_Loop",
+        "Move": "Walk_Loop",
+        "Run": "Sprint_Loop",
+        "Attack": "Zombie_Scratch",
+        "ChargeWindup": "Crouch_Idle_Loop",
+        "Summon": "Idle_Rail_Call",
+        "Death": "Death01"
+      },
+      "AnimRates": {
+        "Idle": 0.8,
+        "Attack": 1.1,
+        "Run": 1.2
+      },
+      "Xp": 600
+    },
+    {
+      "Id": "Ciotin",
+      "DisplayName": "Ciotin",
+      "MaxHealth": 100,
+      "MoveSpeed": 0,
+      "CapsuleRadius": 55,
+      "CapsuleHalfHeight": 110,
+      "Mesh": "/Game/Characters/SK_Ciotin",
+      "MeshScale": 1.2,
+      "Animations": {
+        "Idle": "Idle_Loop",
+        "Greet": "Idle_Talking_Loop"
+      },
+      "AnimRates": {
+        "Idle": 0.6
+      }
+    },
+    {
+      "Id": "CiotinHelper",
+      "DisplayName": "Ciotin's helper",
+      "MaxHealth": 100,
+      "MoveSpeed": 0,
+      "CapsuleRadius": 30,
+      "CapsuleHalfHeight": 75,
+      "Mesh": "/Game/Characters/SK_CiotinHelper",
+      "MeshScale": 0.85,
+      "Animations": {
+        "Idle": "Idle_Torch_Loop"
+      }
+    }
+  ]
+}

@@ -1,0 +1,528 @@
+{
+  "BagSize": 40,
+  "ArmorScale": 100,
+  "LevelScale": 0.35,
+  "PickupRange": 160,
+  "PotionDropChance": 0.5,
+  "BeltSlots": 4,
+  "BeltStack": 4,
+  "GoldDropChance": 0.45,
+  "GoldMin": 3,
+  "GoldMax": 10,
+  "PriceBase": 30,
+  "PricePerLevel": 15,
+  "PricePerStat": 4,
+  "SellFraction": 0.25,
+  "Potions": [
+    { "Id": "HealingPotion", "DisplayName": "Healing Potion", "Color": { "R": 0.75, "G": 0.08, "B": 0.06, "A": 1 }, "Life": 45, "Duration": 2.5, "Weight": 5, "MinLevel": 1, "Price": 20 },
+    { "Id": "ManaPotion", "DisplayName": "Mana Potion", "Color": { "R": 0.12, "G": 0.2, "B": 0.85, "A": 1 }, "Mana": 35, "Duration": 2.5, "Weight": 3, "MinLevel": 1, "Price": 20 },
+    { "Id": "GreaterHealingPotion", "DisplayName": "Greater Healing Potion", "Color": { "R": 0.95, "G": 0.15, "B": 0.1, "A": 1 }, "Life": 90, "Duration": 2.5, "Weight": 3, "MinLevel": 2, "Price": 55 },
+    { "Id": "GreaterManaPotion", "DisplayName": "Greater Mana Potion", "Color": { "R": 0.2, "G": 0.35, "B": 1.0, "A": 1 }, "Mana": 70, "Duration": 2.5, "Weight": 2, "MinLevel": 2, "Price": 55 },
+    { "Id": "RejuvenationPotion", "DisplayName": "Rejuvenation Potion", "Color": { "R": 0.6, "G": 0.15, "B": 0.75, "A": 1 }, "Life": 60, "Mana": 60, "Duration": 0, "Weight": 1, "MinLevel": 1, "Price": 120 }
+  ],
+  "Rarities": [
+    {
+      "Rarity": "Normal",
+      "Color": {
+        "R": 0.85,
+        "G": 0.85,
+        "B": 0.85,
+        "A": 1
+      },
+      "Weight": 60,
+      "MinAffixes": 0,
+      "MaxAffixes": 0,
+      "PriceScale": 1
+    },
+    {
+      "Rarity": "Magic",
+      "Color": {
+        "R": 0.4,
+        "G": 0.45,
+        "B": 1.0,
+        "A": 1
+      },
+      "Weight": 32,
+      "MinAffixes": 1,
+      "MaxAffixes": 2,
+      "PriceScale": 2.5
+    },
+    {
+      "Rarity": "Rare",
+      "Color": {
+        "R": 1.0,
+        "G": 0.85,
+        "B": 0.3,
+        "A": 1
+      },
+      "Weight": 8,
+      "MinAffixes": 3,
+      "MaxAffixes": 4,
+      "PriceScale": 5
+    },
+    {
+      "Rarity": "Unique",
+      "Color": { "R": 0.78, "G": 0.62, "B": 0.36, "A": 1 },
+      "Weight": 0,
+      "MinAffixes": 0,
+      "MaxAffixes": 0,
+      "PriceScale": 8
+    }
+  ],
+  "Bases": [
+    {
+      "Id": "Falx",
+      "DisplayName": "Falx",
+      "ShortName": "Fx",
+      "Type": "Weapon",
+      "Color": {
+        "R": 0.55,
+        "G": 0.5,
+        "B": 0.42,
+        "A": 1
+      },
+      "Weight": 1.0,
+      "Implicit": [
+        {
+          "Stat": "Damage",
+          "Min": 4,
+          "Max": 7
+        }
+      ]
+    },
+    {
+      "Id": "Sica",
+      "DisplayName": "Sica",
+      "ShortName": "Si",
+      "Type": "Weapon",
+      "Color": {
+        "R": 0.5,
+        "G": 0.48,
+        "B": 0.45,
+        "A": 1
+      },
+      "Weight": 1.0,
+      "Implicit": [
+        {
+          "Stat": "Damage",
+          "Min": 2,
+          "Max": 5
+        }
+      ]
+    },
+    {
+      "Id": "WarAxe",
+      "DisplayName": "War Axe",
+      "ShortName": "Ax",
+      "Type": "Weapon",
+      "Color": {
+        "R": 0.45,
+        "G": 0.38,
+        "B": 0.3,
+        "A": 1
+      },
+      "Weight": 0.8,
+      "Implicit": [
+        {
+          "Stat": "Damage",
+          "Min": 5,
+          "Max": 9
+        }
+      ]
+    },
+    {
+      "Id": "AntlerHelm",
+      "DisplayName": "Antler Helm",
+      "ShortName": "AH",
+      "Type": "Helm",
+      "Color": {
+        "R": 0.55,
+        "G": 0.4,
+        "B": 0.2,
+        "A": 1
+      },
+      "Weight": 1.0,
+      "Implicit": [
+        {
+          "Stat": "Armor",
+          "Min": 3,
+          "Max": 6
+        }
+      ]
+    },
+    {
+      "Id": "BronzeHelm",
+      "DisplayName": "Bronze Helm",
+      "ShortName": "BH",
+      "Type": "Helm",
+      "Color": {
+        "R": 0.6,
+        "G": 0.42,
+        "B": 0.18,
+        "A": 1
+      },
+      "Weight": 0.8,
+      "Implicit": [
+        {
+          "Stat": "Armor",
+          "Min": 5,
+          "Max": 9
+        }
+      ]
+    },
+    {
+      "Id": "FurVest",
+      "DisplayName": "Fur Vest",
+      "ShortName": "FV",
+      "Type": "Armor",
+      "Color": {
+        "R": 0.35,
+        "G": 0.25,
+        "B": 0.15,
+        "A": 1
+      },
+      "Weight": 1.0,
+      "Implicit": [
+        {
+          "Stat": "Armor",
+          "Min": 6,
+          "Max": 10
+        }
+      ]
+    },
+    {
+      "Id": "ScaleCoat",
+      "DisplayName": "Scale Coat",
+      "ShortName": "SC",
+      "Type": "Armor",
+      "Color": {
+        "R": 0.45,
+        "G": 0.45,
+        "B": 0.4,
+        "A": 1
+      },
+      "Weight": 0.7,
+      "Implicit": [
+        {
+          "Stat": "Armor",
+          "Min": 10,
+          "Max": 16
+        }
+      ]
+    },
+    {
+      "Id": "HideGloves",
+      "DisplayName": "Hide Gloves",
+      "ShortName": "Gl",
+      "Type": "Gloves",
+      "Color": {
+        "R": 0.4,
+        "G": 0.3,
+        "B": 0.2,
+        "A": 1
+      },
+      "Weight": 1.0,
+      "Implicit": [
+        {
+          "Stat": "Armor",
+          "Min": 1,
+          "Max": 3
+        }
+      ]
+    },
+    {
+      "Id": "HideBoots",
+      "DisplayName": "Hide Boots",
+      "ShortName": "Bt",
+      "Type": "Boots",
+      "Color": {
+        "R": 0.38,
+        "G": 0.28,
+        "B": 0.18,
+        "A": 1
+      },
+      "Weight": 1.0,
+      "Implicit": [
+        {
+          "Stat": "Armor",
+          "Min": 1,
+          "Max": 3
+        }
+      ]
+    },
+    {
+      "Id": "Sash",
+      "DisplayName": "Sash",
+      "ShortName": "Sh",
+      "Type": "Belt",
+      "Color": {
+        "R": 0.15,
+        "G": 0.25,
+        "B": 0.55,
+        "A": 1
+      },
+      "Weight": 1.0,
+      "Implicit": [
+        {
+          "Stat": "Armor",
+          "Min": 1,
+          "Max": 2
+        }
+      ]
+    },
+    {
+      "Id": "Brooch",
+      "DisplayName": "Brooch",
+      "ShortName": "Br",
+      "Type": "Amulet",
+      "Color": {
+        "R": 0.7,
+        "G": 0.55,
+        "B": 0.2,
+        "A": 1
+      },
+      "Weight": 0.5,
+      "Implicit": []
+    },
+    {
+      "Id": "BronzeRing",
+      "DisplayName": "Bronze Ring",
+      "ShortName": "Rg",
+      "Type": "Ring",
+      "Color": {
+        "R": 0.65,
+        "G": 0.45,
+        "B": 0.2,
+        "A": 1
+      },
+      "Weight": 0.6,
+      "Implicit": []
+    },
+    {
+      "Id": "GuardianMask",
+      "DisplayName": "Guardian Mask",
+      "ShortName": "GM",
+      "Type": "Helm",
+      "Color": { "R": 0.62, "G": 0.5, "B": 0.3, "A": 1 },
+      "Weight": 0,
+      "Implicit": [ { "Stat": "Armor", "Min": 8, "Max": 12 } ]
+    }
+  ],
+  "Affixes": [
+    {
+      "Id": "Jagged",
+      "Text": "Jagged",
+      "Prefix": true,
+      "Stat": "Damage",
+      "Min": 1,
+      "Max": 3,
+      "Types": [
+        "Weapon",
+        "Gloves",
+        "Ring",
+        "Amulet"
+      ]
+    },
+    {
+      "Id": "Cruel",
+      "Text": "Cruel",
+      "Prefix": true,
+      "Stat": "Damage",
+      "Min": 3,
+      "Max": 6,
+      "Types": [
+        "Weapon"
+      ],
+      "Weight": 0.5
+    },
+    {
+      "Id": "Sturdy",
+      "Text": "Sturdy",
+      "Prefix": true,
+      "Stat": "Armor",
+      "Min": 3,
+      "Max": 8,
+      "Types": [
+        "Helm",
+        "Armor",
+        "Gloves",
+        "Boots",
+        "Belt"
+      ]
+    },
+    {
+      "Id": "Bronzebound",
+      "Text": "Bronze-bound",
+      "Prefix": true,
+      "Stat": "Armor",
+      "Min": 8,
+      "Max": 15,
+      "Types": [
+        "Helm",
+        "Armor"
+      ],
+      "Weight": 0.5
+    },
+    {
+      "Id": "Vital",
+      "Text": "Vital",
+      "Prefix": true,
+      "Stat": "Life",
+      "Min": 5,
+      "Max": 12,
+      "Types": [
+        "Helm",
+        "Armor",
+        "Gloves",
+        "Boots",
+        "Belt",
+        "Ring",
+        "Amulet"
+      ]
+    },
+    {
+      "Id": "Ancestral",
+      "Text": "Ancestral",
+      "Prefix": true,
+      "Stat": "Life",
+      "Min": 12,
+      "Max": 20,
+      "Types": [
+        "Armor",
+        "Belt",
+        "Amulet"
+      ],
+      "Weight": 0.4
+    },
+    {
+      "Id": "Celestial",
+      "Text": "Celestial",
+      "Prefix": true,
+      "Stat": "Mana",
+      "Min": 6,
+      "Max": 14,
+      "Types": [
+        "Helm",
+        "Ring",
+        "Amulet",
+        "Weapon"
+      ]
+    },
+    {
+      "Id": "OfTheWolf",
+      "Text": "of the Wolf",
+      "Prefix": false,
+      "Stat": "Life",
+      "Min": 4,
+      "Max": 10,
+      "Types": []
+    },
+    {
+      "Id": "OfTheFalx",
+      "Text": "of the Falx",
+      "Prefix": false,
+      "Stat": "Damage",
+      "Min": 2,
+      "Max": 4,
+      "Types": [
+        "Weapon",
+        "Ring",
+        "Amulet",
+        "Gloves"
+      ]
+    },
+    {
+      "Id": "OfStone",
+      "Text": "of Stone",
+      "Prefix": false,
+      "Stat": "Armor",
+      "Min": 4,
+      "Max": 10,
+      "Types": [
+        "Helm",
+        "Armor",
+        "Gloves",
+        "Boots",
+        "Belt"
+      ]
+    },
+    {
+      "Id": "OfAndesite",
+      "Text": "of Andesite",
+      "Prefix": false,
+      "Stat": "Armor",
+      "Min": 10,
+      "Max": 16,
+      "Types": [
+        "Armor",
+        "Helm"
+      ],
+      "Weight": 0.4
+    },
+    {
+      "Id": "OfTheMoon",
+      "Text": "of the Moon",
+      "Prefix": false,
+      "Stat": "Mana",
+      "Min": 3,
+      "Max": 8,
+      "Types": []
+    },
+    {
+      "Id": "OfOrmuz",
+      "Text": "of Ormuz",
+      "Prefix": false,
+      "Stat": "Mana",
+      "Min": 8,
+      "Max": 15,
+      "Types": [
+        "Ring",
+        "Amulet",
+        "Helm"
+      ],
+      "Weight": 0.5
+    }
+  ],
+  "Uniques": [
+    {
+      "Id": "HumbabasMask",
+      "DisplayName": "Humbaba's Mask",
+      "Base": "GuardianMask",
+      "Flavor": "The mask of the Mountain: whoever wears it may take any form.",
+      "Stats": [
+        { "Stat": "Life", "Min": 30, "Max": 40 },
+        { "Stat": "Mana", "Min": 15, "Max": 20 },
+        { "Stat": "Damage", "Min": 3, "Max": 5 },
+        { "Stat": "Armor", "Min": 6, "Max": 10 }
+      ]
+    }
+  ],
+  "RareNamesA": [
+    "Star",
+    "Grim",
+    "Storm",
+    "Ash",
+    "Bronze",
+    "Moon",
+    "Blood",
+    "Wolf",
+    "Specter",
+    "Tide",
+    "Ember",
+    "Stone"
+  ],
+  "RareNamesB": [
+    "Fang",
+    "Ward",
+    "Song",
+    "Brand",
+    "Veil",
+    "Coil",
+    "Mark",
+    "Crown",
+    "Bite",
+    "Oath",
+    "Shroud",
+    "Spire"
+  ]
+}

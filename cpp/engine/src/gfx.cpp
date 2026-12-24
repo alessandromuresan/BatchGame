@@ -38,6 +38,26 @@ Mat4 Mat4::rotationY(float radians) {
     return r;
 }
 
+Mat4 Mat4::rotationX(float radians) {
+    const float c = std::cos(radians), s = std::sin(radians);
+    Mat4 r = identity();
+    r.m[5] = c;   // (1,1)
+    r.m[6] = s;   // (2,1)
+    r.m[9] = -s;  // (1,2)
+    r.m[10] = c;  // (2,2)
+    return r;
+}
+
+Mat4 Mat4::rotationZ(float radians) {
+    const float c = std::cos(radians), s = std::sin(radians);
+    Mat4 r = identity();
+    r.m[0] = c;  // (0,0)
+    r.m[1] = s;  // (1,0)
+    r.m[4] = -s; // (0,1)
+    r.m[5] = c;  // (1,1)
+    return r;
+}
+
 Mat4 Mat4::lookAt(Vec3f eye, Vec3f target, Vec3f up) {
     const Vec3f f = normalize(target - eye);
     const Vec3f s = normalize(cross(f, up));

@@ -26,6 +26,21 @@ set(files
   shooter/include/shooter/simulation.hpp
   shooter/include/shooter/snapshot.hpp
   shooter/src/mapper.cpp
+  engine/include/bg/json.hpp
+  andesite/include/andesite/area_gen.hpp
+  andesite/include/andesite/client_game.hpp
+  andesite/include/andesite/command.hpp
+  andesite/include/andesite/controller.hpp
+  andesite/include/andesite/data.hpp
+  andesite/include/andesite/hero.hpp
+  andesite/include/andesite/motion.hpp
+  andesite/include/andesite/random.hpp
+  andesite/include/andesite/simulation.hpp
+  andesite/include/andesite/snapshot.hpp
+  andesite/include/andesite/wire.hpp
+  andesite/include/andesite/world.hpp
+  andesite/src/area_gen.cpp
+  andesite/src/world.cpp
 )
 
 # CMake regexes have no \b, so word boundaries are spelled out.

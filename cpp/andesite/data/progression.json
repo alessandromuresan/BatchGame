@@ -1,0 +1,20 @@
+{
+  "MaxLevel": 30,
+  "XpBase": 100,
+  "XpExponent": 1.5,
+  "XpLevelScale": 0.5,
+  "XpShareRadius": 3000,
+  "StatPointsPerLevel": 5,
+  "SkillPointsPerLevel": 1,
+  "LifePerLevel": 4,
+  "ManaPerLevel": 2,
+  "DamagePerStrength": 0.4,
+  "ArmorPerDexterity": 1.5,
+  "LifePerVitality": 3,
+  "ManaPerEnergy": 2,
+  "Skills": [
+    { "Ability": "Firebolt", "RequiredLevel": 1, "StartRank": 1, "MaxRank": 20, "Description": "Hurls a bolt of fire." },
+    { "Ability": "Heal", "RequiredLevel": 2, "StartRank": 0, "MaxRank": 20, "Description": "Restores life." },
+    { "Ability": "Nova", "RequiredLevel": 3, "StartRank": 0, "MaxRank": 20, "Description": "A ring of fire around Jahmolxes." }
+  ]
+}

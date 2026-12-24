@@ -1,0 +1,53 @@
+{
+  "Npcs": [
+    {
+      "Id": "Ciotin",
+      "DisplayName": "Ciotin",
+      "Character": "Ciotin",
+      "Position": {
+        "X": -520,
+        "Y": 420
+      },
+      "Yaw": -45,
+      "bShowName": true,
+      "Ember": {
+        "X": 118,
+        "Y": 0,
+        "Z": 69
+      },
+      "StockCount": 12,
+      "RestockSeconds": 300,
+      "Potions": [
+        "HealingPotion",
+        "ManaPotion",
+        "GreaterHealingPotion",
+        "GreaterManaPotion",
+        "RejuvenationPotion"
+      ],
+      "Greetings": [
+        "Ahh... Jahmolxes. Come, come. Ciotin has wares. Good wares.",
+        "Don't mind the smoke, friend. It is for the gods. Mostly.",
+        "The lad holds it, I smoke it. Every man has his calling.",
+        "You bring gold? Ciotin brings blades. Everybody smiles.",
+        "Careful in Babylon. The masks there have teeth. Buy a potion. Buy two."
+      ],
+      "TalkRange": 280
+    },
+    {
+      "Id": "CiotinHelper",
+      "DisplayName": "Ciotin's helper",
+      "Character": "CiotinHelper",
+      "Position": {
+        "X": -379,
+        "Y": 328
+      },
+      "Yaw": 135,
+      "bShowName": false,
+      "Ember": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      }
+    }
+  ]
+}

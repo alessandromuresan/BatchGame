@@ -109,7 +109,43 @@ cpp/build/batchgame replay-server match.server.bgj
 
 Tested with MinGW-w64 GCC 12.2 (everything) and MSVC 19.52 (engine, game and tests).
 
-The next step is porting Andesite Sun, an isometric action RPG written in Unreal Engine 5, onto this engine.
+## Andesite Sun port (`cpp/andesite/`)
+
+Andesite Sun is an isometric action RPG first written in Unreal Engine 5. This is a port of its
+gameplay onto this engine, built as the `andesite` executable. Its simulation is written on the
+same scalar template as the shooter, so it runs in fixed point and contains no floats.
+
+- **Data.** `andesite/data/` holds the original's tuning JSON, unchanged. `bg/json.hpp` reads
+  numbers as exact decimals, and the simulation converts them to its scalar with
+  `ScalarOps::ratio`. As a result, `0.35` is the same value on every machine. The server sends a
+  hash of the data in its Welcome message, so a client running different data notices.
+- **World.** The original's area generator is ported to integer-only code:
+  - random-walk outdoor caves with entrances and set dressing;
+  - dungeons of rooms joined by 2-wide corridors, with pillars, clutter, torches and a boss room;
+  - enemy groups placed at least `GroupSpacing` apart.
+
+  Its UE automation tests are ported too (100 seeds each). `World` lays out the hub and every
+  level's outdoor area and dungeons, with the same portals as the original. Every machine builds it
+  from the world seed, which arrives in the reliable Welcome message; it never crosses the network
+  itself. Positions are region-local, so fixed point keeps its full precision.
+- **Movement.** Each region has an integer nav grid (100 uu cells) with obstacles grown by the
+  character radius, plus collision circles for props. As in the original, the client-side
+  controller does the work:
+  - click or hold to walk, with A* on the nav grid and the path smoothed;
+  - corners rounded (90 uu) and the walking direction smoothed;
+  - it sends a direction each tick.
+
+  Server and prediction share `stepHero<S>`: they walk the hero, then push it out of walls and
+  props, so it slides along them. A travel counter in each command makes moves sent before a
+  teleport harmless. Stepping into a portal travels like the original's trigger volumes.
+- **View.** `andesite/view.hpp` rebuilds each region from UE basic shapes, as the original's
+  region actor did, and uses the original's camera (1600 uu boom, pitch -55, yaw 45, 45 degree FOV).
+
+```sh
+cpp/build/andesite host --bots 2                 # click to walk; the portals lead to the levels
+cpp/build/andesite host --record run --seed 7
+cpp/build/andesite replay-server run.server.bgj --seed 7
+```
 
 ## Known simplifications
 

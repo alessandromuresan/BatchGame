@@ -1,0 +1,136 @@
+{
+  "Abilities": [
+    {
+      "Id": "BasicAttack",
+      "DisplayName": "Attack",
+      "ShortName": "ATK",
+      "IconColor": {
+        "R": 0.35,
+        "G": 0.3,
+        "B": 0.25,
+        "A": 1
+      },
+      "Damage": 12,
+      "Cooldown": 0.6,
+      "Range": 180,
+      "Animation": "Attack"
+    },
+    {
+      "Id": "Firebolt",
+      "DisplayName": "Firebolt",
+      "ShortName": "FB",
+      "IconColor": {
+        "R": 0.75,
+        "G": 0.3,
+        "B": 0.08,
+        "A": 1
+      },
+      "Damage": 18,
+      "ManaCost": 6,
+      "Cooldown": 0.35,
+      "ProjectileSpeed": 1600,
+      "ProjectileColor": {
+        "R": 1.0,
+        "G": 0.45,
+        "B": 0.1,
+        "A": 1
+      },
+      "Animation": "Cast",
+      "DamagePerRank": 0.15
+    },
+    {
+      "Id": "Nova",
+      "DisplayName": "Andesite Nova",
+      "ShortName": "NV",
+      "IconColor": {
+        "R": 0.35,
+        "G": 0.45,
+        "B": 0.75,
+        "A": 1
+      },
+      "Damage": 14,
+      "ManaCost": 12,
+      "Cooldown": 1.2,
+      "Radius": 500,
+      "ProjectileColor": {
+        "R": 0.55,
+        "G": 0.7,
+        "B": 1.0,
+        "A": 1
+      },
+      "Animation": "Nova",
+      "DamagePerRank": 0.15
+    },
+    {
+      "Id": "Heal",
+      "DisplayName": "Zalmoxian Rite",
+      "ShortName": "HL",
+      "IconColor": {
+        "R": 0.2,
+        "G": 0.6,
+        "B": 0.25,
+        "A": 1
+      },
+      "Heal": 35,
+      "ManaCost": 15,
+      "Cooldown": 8,
+      "Radius": 160,
+      "ProjectileColor": {
+        "R": 0.35,
+        "G": 1.0,
+        "B": 0.45,
+        "A": 1
+      },
+      "Animation": "Heal",
+      "HealPerRank": 0.15
+    },
+    {
+      "Id": "EnemyMelee",
+      "Damage": 4,
+      "Cooldown": 1.3,
+      "Range": 130,
+      "Animation": "Attack"
+    },
+    {
+      "Id": "EnemyBolt",
+      "Damage": 4,
+      "Cooldown": 2.2,
+      "ProjectileSpeed": 900,
+      "ProjectileColor": {
+        "R": 0.6,
+        "G": 0.15,
+        "B": 1.0,
+        "A": 1
+      },
+      "Animation": "Cast"
+    },
+    {
+      "Id": "HumbabaClaw",
+      "Damage": 12,
+      "Cooldown": 1.6,
+      "Range": 200,
+      "Animation": "Attack"
+    },
+    {
+      "Id": "HumbabaCharge",
+      "Damage": 22,
+      "Cooldown": 7,
+      "Range": 1600,
+      "MinRange": 450,
+      "WindupTime": 1.2,
+      "Speed": 1700,
+      "Width": 260,
+      "Knockback": 650,
+      "Animation": "ChargeWindup"
+    },
+    {
+      "Id": "HumbabaSummon",
+      "Cooldown": 16,
+      "WindupTime": 0.9,
+      "SummonCount": 3,
+      "SummonMax": 6,
+      "Summon": [ "Ghoul", "Ghoul", "Husk", "Slinger" ],
+      "Animation": "Summon"
+    }
+  ]
+}

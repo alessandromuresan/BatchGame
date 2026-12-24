@@ -1,0 +1,140 @@
+{
+	"Hub": {
+		"DisplayName": "Sarmisegetusa",
+		"Theme": {
+			"FloorColor":    { "R": 0.07, "G": 0.07, "B": 0.075, "A": 1 },
+			"WallColor":     { "R": 0.16, "G": 0.16, "B": 0.17,  "A": 1 },
+			"ObstacleColor": { "R": 0.2,  "G": 0.2,  "B": 0.21,  "A": 1 },
+			"FogColor":      { "R": 0.01, "G": 0.012, "B": 0.02, "A": 1 },
+			"FogDensity": 0.02,
+			"AccentColor":   { "R": 1.0,  "G": 0.75, "B": 0.4,   "A": 1 }
+		}
+	},
+	"Ending": {
+		"Title": "The Andesite Sun has risen",
+		"Message": "Every guardian has fallen, and Jahmolxes has walked the songs of the album to their end.\nThank you for playing Andesite Sun."
+	},
+	"Levels": [
+		{
+			"Id": "Hittites", "Song": 14, "Order": 1,
+			"DisplayName": "Celestial Blade - The Black Sea Coast",
+			"DungeonName": "Maelstrom Grotto",
+			"Outdoor": {
+				"FloorColor":    { "R": 0.06, "G": 0.065, "B": 0.07, "A": 1 },
+				"WallColor":     { "R": 0.09, "G": 0.11,  "B": 0.13, "A": 1 },
+				"ObstacleColor": { "R": 0.12, "G": 0.13,  "B": 0.14, "A": 1 },
+				"FogColor":      { "R": 0.01, "G": 0.02,  "B": 0.035, "A": 1 },
+				"FogDensity": 0.05,
+				"AccentColor":   { "R": 0.3,  "G": 0.8,   "B": 0.9,  "A": 1 }
+			},
+			"Dungeon": {
+				"FloorColor":    { "R": 0.04, "G": 0.05, "B": 0.06, "A": 1 },
+				"WallColor":     { "R": 0.07, "G": 0.09, "B": 0.11, "A": 1 },
+				"ObstacleColor": { "R": 0.08, "G": 0.1,  "B": 0.12, "A": 1 },
+				"FogColor":      { "R": 0.0,  "G": 0.01, "B": 0.02, "A": 1 },
+				"FogDensity": 0.04,
+				"AccentColor":   { "R": 0.3,  "G": 0.8,  "B": 0.9,  "A": 1 }
+			},
+			"OutdoorCells": 16, "DungeonCount": 2, "DungeonRooms": 7,
+			"GroupSpacing": 1500, "OutdoorFill": 0.5, "DungeonFill": 0.75, "HealthMultiplier": 1.0,
+			"Enemies": [ { "Enemy": "Husk", "Weight": 3 }, { "Enemy": "Ghoul", "Weight": 3 }, { "Enemy": "Caster", "Weight": 1 }, { "Enemy": "Slinger", "Weight": 1 } ]
+		},
+		{
+			"Id": "Babylonians", "Song": 16, "Order": 2,
+			"DisplayName": "Humbaba's Mask - Babylon",
+			"DungeonName": "Palace Cellars",
+			"Outdoor": {
+				"FloorColor":    { "R": 0.09, "G": 0.07,  "B": 0.05, "A": 1 },
+				"WallColor":     { "R": 0.18, "G": 0.12,  "B": 0.07, "A": 1 },
+				"ObstacleColor": { "R": 0.16, "G": 0.11,  "B": 0.07, "A": 1 },
+				"FogColor":      { "R": 0.03, "G": 0.02,  "B": 0.01, "A": 1 },
+				"FogDensity": 0.04,
+				"AccentColor":   { "R": 1.0,  "G": 0.75,  "B": 0.3,  "A": 1 }
+			},
+			"Dungeon": {
+				"FloorColor":    { "R": 0.06, "G": 0.045, "B": 0.03, "A": 1 },
+				"WallColor":     { "R": 0.12, "G": 0.08,  "B": 0.05, "A": 1 },
+				"ObstacleColor": { "R": 0.1,  "G": 0.07,  "B": 0.05, "A": 1 },
+				"FogColor":      { "R": 0.02, "G": 0.012, "B": 0.005, "A": 1 },
+				"FogDensity": 0.04,
+				"AccentColor":   { "R": 1.0,  "G": 0.6,   "B": 0.2,  "A": 1 }
+			},
+			"OutdoorCells": 17, "DungeonCount": 2, "DungeonRooms": 8,
+			"GroupSpacing": 1500, "OutdoorFill": 0.5, "DungeonFill": 0.75, "HealthMultiplier": 1.2,
+			"Enemies": [ { "Enemy": "Husk", "Weight": 2 }, { "Enemy": "Brute", "Weight": 1 }, { "Enemy": "Slinger", "Weight": 2 }, { "Enemy": "Caster", "Weight": 1 }, { "Enemy": "Ghoul", "Weight": 1 } ],
+			"Boss": "Humbaba"
+		},
+		{
+			"Id": "Persians", "Song": 13, "Order": 3,
+			"DisplayName": "Staff of Ahriman - The Plains of Marvdasht",
+			"DungeonName": "Halls of Persa",
+			"Outdoor": {
+				"FloorColor":    { "R": 0.09, "G": 0.08,  "B": 0.07,  "A": 1 },
+				"WallColor":     { "R": 0.17, "G": 0.15,  "B": 0.13,  "A": 1 },
+				"ObstacleColor": { "R": 0.15, "G": 0.13,  "B": 0.12,  "A": 1 },
+				"FogColor":      { "R": 0.035, "G": 0.01, "B": 0.01,  "A": 1 },
+				"FogDensity": 0.045,
+				"AccentColor":   { "R": 1.0,  "G": 0.2,   "B": 0.15,  "A": 1 }
+			},
+			"Dungeon": {
+				"FloorColor":    { "R": 0.06, "G": 0.05,  "B": 0.05,  "A": 1 },
+				"WallColor":     { "R": 0.12, "G": 0.1,   "B": 0.09,  "A": 1 },
+				"ObstacleColor": { "R": 0.1,  "G": 0.08,  "B": 0.08,  "A": 1 },
+				"FogColor":      { "R": 0.03, "G": 0.005, "B": 0.005, "A": 1 },
+				"FogDensity": 0.04,
+				"AccentColor":   { "R": 1.0,  "G": 0.25,  "B": 0.15,  "A": 1 }
+			},
+			"OutdoorCells": 18, "DungeonCount": 2, "DungeonRooms": 8,
+			"GroupSpacing": 1500, "OutdoorFill": 0.5, "DungeonFill": 0.75, "HealthMultiplier": 1.45,
+			"Enemies": [ { "Enemy": "Husk", "Weight": 1 }, { "Enemy": "Acolyte", "Weight": 2 }, { "Enemy": "Brute", "Weight": 1 }, { "Enemy": "Slinger", "Weight": 1 } ]
+		},
+		{
+			"Id": "Egyptians", "Song": 17, "Order": 4,
+			"DisplayName": "Scarab Husk - The Scourge upon the Sand",
+			"DungeonName": "Pyramid Tombs",
+			"Outdoor": {
+				"FloorColor":    { "R": 0.12, "G": 0.1,   "B": 0.06,  "A": 1 },
+				"WallColor":     { "R": 0.2,  "G": 0.16,  "B": 0.09,  "A": 1 },
+				"ObstacleColor": { "R": 0.18, "G": 0.15,  "B": 0.08,  "A": 1 },
+				"FogColor":      { "R": 0.01, "G": 0.025, "B": 0.01,  "A": 1 },
+				"FogDensity": 0.04,
+				"AccentColor":   { "R": 0.35, "G": 1.0,   "B": 0.4,   "A": 1 }
+			},
+			"Dungeon": {
+				"FloorColor":    { "R": 0.07, "G": 0.06,  "B": 0.04,  "A": 1 },
+				"WallColor":     { "R": 0.13, "G": 0.11,  "B": 0.06,  "A": 1 },
+				"ObstacleColor": { "R": 0.11, "G": 0.09,  "B": 0.05,  "A": 1 },
+				"FogColor":      { "R": 0.005, "G": 0.02, "B": 0.005, "A": 1 },
+				"FogDensity": 0.04,
+				"AccentColor":   { "R": 0.35, "G": 1.0,   "B": 0.4,   "A": 1 }
+			},
+			"OutdoorCells": 19, "DungeonCount": 2, "DungeonRooms": 9,
+			"GroupSpacing": 1500, "OutdoorFill": 0.5, "DungeonFill": 0.75, "HealthMultiplier": 1.7,
+			"Enemies": [ { "Enemy": "Mummy", "Weight": 3 }, { "Enemy": "Ghoul", "Weight": 2 }, { "Enemy": "Slinger", "Weight": 1 }, { "Enemy": "Acolyte", "Weight": 1 } ]
+		},
+		{
+			"Id": "Atlanteans", "Song": 15, "Order": 5,
+			"DisplayName": "Promethean Heart - The Rusted Citadel",
+			"DungeonName": "Clockwork Vaults",
+			"Outdoor": {
+				"FloorColor":    { "R": 0.07, "G": 0.06,  "B": 0.055, "A": 1 },
+				"WallColor":     { "R": 0.16, "G": 0.08,  "B": 0.04,  "A": 1 },
+				"ObstacleColor": { "R": 0.1,  "G": 0.12,  "B": 0.12,  "A": 1 },
+				"FogColor":      { "R": 0.01, "G": 0.02,  "B": 0.025, "A": 1 },
+				"FogDensity": 0.045,
+				"AccentColor":   { "R": 0.3,  "G": 0.9,   "B": 1.0,   "A": 1 }
+			},
+			"Dungeon": {
+				"FloorColor":    { "R": 0.05, "G": 0.045, "B": 0.04,  "A": 1 },
+				"WallColor":     { "R": 0.12, "G": 0.06,  "B": 0.03,  "A": 1 },
+				"ObstacleColor": { "R": 0.08, "G": 0.09,  "B": 0.09,  "A": 1 },
+				"FogColor":      { "R": 0.005, "G": 0.015, "B": 0.02, "A": 1 },
+				"FogDensity": 0.04,
+				"AccentColor":   { "R": 0.3,  "G": 0.9,   "B": 1.0,   "A": 1 }
+			},
+			"OutdoorCells": 20, "DungeonCount": 2, "DungeonRooms": 10,
+			"GroupSpacing": 1500, "OutdoorFill": 0.5, "DungeonFill": 0.75, "HealthMultiplier": 2.0,
+			"Enemies": [ { "Enemy": "Sentinel", "Weight": 3 }, { "Enemy": "Brute", "Weight": 1 }, { "Enemy": "Caster", "Weight": 1 }, { "Enemy": "Acolyte", "Weight": 1 } ]
+		}
+	]
+}

@@ -44,6 +44,9 @@ struct Mat4 {
     static Mat4 scaling(Vec3f s);
     /// Right-handed rotation about +Y: maps +X to (cos a, 0, -sin a).
     static Mat4 rotationY(float radians);
+    /// Right-handed rotations about +X (maps +Y to (0, cos a, sin a)) and +Z (maps +X to (cos a, sin a, 0)).
+    static Mat4 rotationX(float radians);
+    static Mat4 rotationZ(float radians);
     static Mat4 lookAt(Vec3f eye, Vec3f target, Vec3f up);
     static Mat4 orthographic(float left, float right, float bottom, float top, float nearZ, float farZ);
     static Mat4 perspective(float fovY, float aspect, float nearZ, float farZ);
