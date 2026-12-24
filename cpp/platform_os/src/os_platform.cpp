@@ -1,5 +1,6 @@
 #include "bg/os/os_platform.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -97,6 +98,27 @@ UdpTransport::UdpTransport(UdpTransport&& other) noexcept
     : socket_(other.socket_), isClient_(other.isClient_), server_(other.server_), peerIds_(std::move(other.peerIds_)),
       peers_(std::move(other.peers_)), receiveBuffer_(std::move(other.receiveBuffer_)) {
     other.socket_ = -1;
+}
+
+std::vector<std::string> localAddresses() {
+    ensureWinsock();
+    std::vector<std::string> out;
+    char name[256] = {};
+    if (gethostname(name, sizeof name - 1) != 0) return out;
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* result = nullptr;
+    if (getaddrinfo(name, nullptr, &hints, &result) != 0) return out;
+    for (const addrinfo* a = result; a != nullptr; a = a->ai_next) {
+        const auto* in = reinterpret_cast<const sockaddr_in*>(a->ai_addr);
+        const uint32_t ip = ntohl(in->sin_addr.s_addr);
+        if ((ip >> 24) == 127 || ip == 0) continue;
+        const std::string text = std::to_string(ip >> 24) + "." + std::to_string((ip >> 16) & 255) + "." + std::to_string((ip >> 8) & 255) + "." + std::to_string(ip & 255);
+        if (std::find(out.begin(), out.end(), text) == out.end()) out.push_back(text);
+    }
+    freeaddrinfo(result);
+    return out;
 }
 
 UdpTransport::~UdpTransport() {

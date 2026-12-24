@@ -10,6 +10,7 @@
 // The director watches what the client sees (snapshots, feedback, travel) and fires the same
 // events the original did. Presentation only: none of this touches the simulation.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -76,6 +77,25 @@ public:
     /// Fades a voice out and lets it go.
     void stop(bg::audio::VoiceId voice, float fadeSeconds) { mixer_.stop(voice, fadeSeconds); }
 
+    /// The looping tracks (the original's ASAudioSubsystem): slot 0 music, 1 ambience. The first
+    /// of `events` with a sound plays; a change cross-fades over 2 s, the same event carries on
+    /// (from the menu into the game, from region to region).
+    enum LoopSlot { MusicLoop = 0, AmbienceLoop = 1 };
+    void setLoop(LoopSlot slot, const std::vector<std::string>& events, float volume) {
+        Loop& l = loops_[slot];
+        const std::string wanted = firstExisting(events);
+        if (wanted != l.event) {
+            if (l.voice != 0) mixer_.stop(l.voice, 2.0f);
+            l.event = wanted;
+            l.voice = wanted.empty() ? 0 : play({wanted}, volume, 0, true, 2.0f);
+            l.volume = volume;
+        } else if (l.voice != 0 && volume != l.volume) {
+            mixer_.setVolume(l.voice, resolve(wanted).volume * volume);
+            l.volume = volume;
+        }
+    }
+    const std::string& loopEvent(LoopSlot slot) const { return loops_[slot].event; }
+
 private:
     struct Entry {
         std::vector<bg::audio::ClipId> variants;
@@ -115,6 +135,12 @@ private:
     std::unordered_map<std::string, std::string> files_; // stem -> path
     std::unordered_map<std::string, Entry> entries_;
     std::vector<std::string> played_;
+    struct Loop {
+        std::string event;
+        bg::audio::VoiceId voice = 0;
+        float volume = 1;
+    };
+    std::array<Loop, 2> loops_{};
     std::mt19937 rng_{std::random_device{}()};
 };
 
@@ -365,21 +391,8 @@ private:
             }
             music.push_back("Music");
         }
-        loop(music_loop_, music, music_);
-        loop(ambience_loop_, ambience, effects_);
-    }
-
-    struct Loop {
-        std::string event;
-        bg::audio::VoiceId voice = 0;
-    };
-
-    void loop(Loop& l, const std::vector<std::string>& events, float volume) {
-        const std::string wanted = bank_.firstExisting(events);
-        if (wanted == l.event) return;
-        if (l.voice != 0) bank_.stop(l.voice, 2.0f);
-        l.event = wanted;
-        l.voice = wanted.empty() ? 0 : bank_.play({wanted}, volume, 0, true, 2.0f);
+        bank_.setLoop(SoundBank::MusicLoop, music, music_);
+        bank_.setLoop(SoundBank::AmbienceLoop, ambience, effects_);
     }
     struct Stride {
         float x = 0, y = 0, travelled = 0;
@@ -398,7 +411,6 @@ private:
     std::unordered_map<int, Stride> strides_;
     uint32_t travelAt_ = 0, bossSlainAt_ = 0, portalAt_ = 0;
     uint32_t heardSeq_ = 0;
-    Loop music_loop_, ambience_loop_;
 };
 
 } // namespace andesite

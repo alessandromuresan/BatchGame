@@ -21,6 +21,9 @@ private:
     std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
 };
 
+/// This machine's IPv4 addresses others on the network could reach it at (no loopback).
+std::vector<std::string> localAddresses();
+
 /// Non-blocking IPv4 UDP. As a server, each new remote endpoint gets a peer id (1, 2, ...).
 /// As a client, only datagrams from the server are accepted, as peer 0.
 class UdpTransport final : public ITransport {

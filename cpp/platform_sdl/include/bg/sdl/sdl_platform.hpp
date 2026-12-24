@@ -5,6 +5,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "bg/ledger.hpp"
 #include "bg/render.hpp"
@@ -25,6 +27,16 @@ public:
 
     /// Save the next presented frame as a PNG (a debugging aid for the composition root).
     void requestScreenshot(std::string path) { screenshotPath_ = std::move(path); }
+
+    /// Fullscreen at the desktop's resolution, or a window of the given size.
+    void setFullscreen(bool fullscreen);
+    bool fullscreen() const;
+    void setWindowSize(int width, int height);
+    /// Whether endFrame() paces frames to the display (the VSync setting).
+    void setPacing(bool pace) { pace_ = pace; }
+    void setTitle(const std::string& title);
+    /// Window sizes that fit the display (for a resolution list), largest last.
+    std::vector<std::pair<int, int>> windowSizes() const;
 
     // IEventProducer
     void poll(FrameEventBuffer& frame, uint32_t now) override;

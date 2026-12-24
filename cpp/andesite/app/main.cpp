@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -19,7 +21,9 @@
 #include "andesite/bot.hpp"
 #include "andesite/client_game.hpp"
 #include "andesite/controller.hpp"
+#include "andesite/menu.hpp"
 #include "andesite/save.hpp"
+#include "andesite/settings.hpp"
 #include "andesite/simulation.hpp"
 #include "andesite/view.hpp"
 #include "bg/client.hpp"
@@ -40,6 +44,7 @@ constexpr int WindowWidth = 1280;
 constexpr int WindowHeight = 800;
 
 constexpr const char* Usage = R"(usage:
+  andesite                the game: main menu, Start hosts on --port, Join connects
   andesite host          [--port 27961] [--bots N] [--seed N] [--record NAME]
   andesite server        [--port 27961] [--bots N] [--seed N] [--record NAME]
   andesite client        [--connect HOST:PORT] [--record NAME]
@@ -74,11 +79,12 @@ struct AudioSettings {
 } audioSettings;
 
 struct Options {
-    std::string mode = "host";
+    std::string mode = "play";
     uint16_t port = 27961;
     std::string host = "127.0.0.1";
     int bots = 0;
     uint32_t seed = 20240611;
+    bool seedGiven = false;
     std::optional<std::string> record;
     std::optional<std::string> file;
     std::optional<std::string> dataDir;
@@ -115,7 +121,10 @@ Options parse(int argc, char** argv) {
         const std::string arg = argv[i++];
         if (arg == "--port") o.port = static_cast<uint16_t>(std::stoi(value()));
         else if (arg == "--bots") o.bots = std::stoi(value());
-        else if (arg == "--seed") o.seed = static_cast<uint32_t>(std::stoul(value()));
+        else if (arg == "--seed") {
+            o.seed = static_cast<uint32_t>(std::stoul(value()));
+            o.seedGiven = true;
+        }
         else if (arg == "--record") o.record = value();
         else if (arg == "--data") o.dataDir = value();
         else if (arg == "--demo") o.demo = true;
@@ -347,6 +356,11 @@ public:
     ClientMachine& operator=(const ClientMachine&) = delete;
 
     const bg::GameClient<HeroCommand>& client() const { return client_; }
+    /// The window was closed (or Escape pressed without a UI): leave the program, not just the game.
+    bool windowClosed() const { return windowClosed_; }
+    void setVolumes(float effects, float music) {
+        if (sound_) sound_->setVolumes(effects, music);
+    }
 
     bool step() {
         frame_.reset();
@@ -354,6 +368,7 @@ public:
         // With the UI, Escape opens its menu and "Leave Game" quits; without it Escape quits.
         const bool hasUi = parts_.ui.has_value();
         bool quit = wantsToQuit(frame_, !hasUi);
+        if (quit) windowClosed_ = true;
         if (replay_) {
             if (window_ != nullptr) {
                 windowEvents_.reset();
@@ -394,6 +409,7 @@ private:
 
     ClientParts& parts_;
     std::unique_ptr<andesite::SoundDirector<S>> sound_;
+    bool windowClosed_ = false;
 
 public:
     /// What the client sees (visual checks: printed with the screenshot).
@@ -581,6 +597,207 @@ int replayClient(const Options& o, const andesite::GameData& data) {
     return 0;
 }
 
+// ---- The front end: the main menu, and games started from it -----------------------------------
+
+std::filesystem::path settingsFile;
+
+void applyVolumes(const andesite::Settings& s) {
+    audioSettings.effects = s.masterVolume * s.effectsVolume;
+    audioSettings.music = s.masterVolume * s.musicVolume;
+}
+
+void applyVideo(bg::sdl::SdlPlatform& window, const andesite::Settings& s, const Options& o) {
+    window.setFullscreen(s.fullscreen);
+    if (!s.fullscreen) window.setWindowSize(s.windowWidth, s.windowHeight);
+    window.setPacing(s.vsync && o.vsync);
+}
+
+std::string characterLine(const andesite::GameData& data, const std::string& name) {
+    const std::string& hero = data.character("Hero").displayName;
+    std::ifstream in(savesDir / (name + ".sav"), std::ios::binary);
+    if (!in) return hero + " - a new hero";
+    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    andesite::CharacterSave save;
+    return andesite::readSave(bytes, save) ? hero + " - level " + std::to_string(save.level) : hero + " - a new hero";
+}
+
+/// The backdrop behind the main menu: dark, with a slow ember glow.
+void drawBackdrop(bg::sdl::SdlPlatform& window, uint32_t nowMs) {
+    bg::gfx::Camera idle;
+    idle.orthographic = true;
+    idle.eye = {0, 100, 100};
+    idle.target = {0, 0, 0};
+    window.beginFrame({6, 5, 5, 255}, idle);
+    const float w = static_cast<float>(window.width()), h = static_cast<float>(window.height());
+    const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(nowMs) / 1800.0f);
+    for (int i = 6; i >= 1; i--) {
+        const auto a = static_cast<uint8_t>(10 + 6 * pulse);
+        window.fillCircle(w / 2, h * 1.05f, static_cast<float>(i) * h * 0.14f, {static_cast<uint8_t>(60 + 10 * i), 22, 8, a});
+    }
+}
+
+struct SessionResult {
+    bool exitApp = false;
+    std::string status;
+};
+
+/// One game from the menu: hosting (an in-process server on --port) or joining `address`.
+SessionResult runSession(const Options& o, const andesite::GameData& data, andesite::Settings& settings, bg::sdl::SdlPlatform& window, bg::IClock& clock,
+                         const std::optional<std::string>& address) {
+    std::unique_ptr<LiveServer> server;
+    std::string host = "127.0.0.1";
+    uint16_t port = o.port;
+    if (address) {
+        host = *address;
+        if (const auto colon = host.rfind(':'); colon != std::string::npos) {
+            try {
+                port = static_cast<uint16_t>(std::stoi(host.substr(colon + 1)));
+            } catch (...) {
+                return {false, "That address's port is not a number."};
+            }
+            host = host.substr(0, colon);
+        }
+    } else {
+        uint32_t seed = o.seed;
+        if (!o.seedGiven) seed = static_cast<uint32_t>(std::chrono::system_clock::now().time_since_epoch().count());
+        try {
+            server = std::make_unique<LiveServer>(data, seed, clock, port, std::nullopt, 0, std::vector<std::string>{});
+        } catch (const std::exception& e) {
+            return {false, "Could not host on UDP port " + std::to_string(port) + ": " + e.what()};
+        }
+    }
+    std::unique_ptr<LiveClient> client;
+    try {
+        client = std::make_unique<LiveClient>(data, clock, host, port, &window, std::nullopt, std::nullopt, std::nullopt);
+    } catch (const std::exception& e) {
+        return {false, e.what()};
+    }
+    if (!o.noSave) client->machine.useCharacter(std::make_unique<CharacterStore>(savesDir / (settings.character + ".sav")));
+    andesite::GameUi<S>& ui = *client->parts.ui;
+    andesite::Menu::Hooks hooks;
+    hooks.resume = [&] { ui.closeMenu(); };
+    hooks.leave = [&] { ui.requestLeave(); };
+    hooks.exit = [&] { ui.requestExit(); };
+    hooks.videoChanged = [&] {
+        applyVideo(window, settings, o);
+        settings.save(settingsFile);
+    };
+    hooks.audioChanged = [&] {
+        applyVolumes(settings);
+        client->machine.setVolumes(audioSettings.effects, audioSettings.music);
+    };
+    andesite::Menu menu(true, settings, hooks, window.windowSizes());
+    if (server) {
+        std::string where;
+        for (const std::string& a : bg::os::localAddresses()) where += (where.empty() ? "" : "  or  ") + a + ":" + std::to_string(port);
+        menu.setHostLine(where.empty() ? "Hosting on UDP port " + std::to_string(port) : "Others can join at " + where);
+    }
+    ui.attachMenu(&menu);
+    window.setTitle(server ? "Andesite Sun - hosting on :" + std::to_string(port) : "Andesite Sun - " + host + ":" + std::to_string(port));
+
+    SessionResult result;
+    const uint32_t started = clock.nowMs();
+    for (int frame = 0; o.frames == 0 || frame < o.frames; frame++) {
+        if (server) server->machine.step();
+        if (o.screenshot && o.frames > 0 && frame == o.frames - 1) window.requestScreenshot(*o.screenshot);
+        if (!client->machine.step()) break;
+        const auto state = client->machine.client().state();
+        if (state == bg::ConnectionState::Connecting && clock.nowMs() - started > 8000) {
+            result.status = "No answer from " + host + ":" + std::to_string(port) + ".";
+            break;
+        }
+        if (state == bg::ConnectionState::Rejected) {
+            result.status = "The host turned us away (the game is full, or runs a different version).";
+            break;
+        }
+        if (state == bg::ConnectionState::Disconnected) {
+            result.status = "The connection to the host was lost.";
+            break;
+        }
+    }
+    result.exitApp = ui.exitRequested() || client->machine.windowClosed() || o.frames > 0;
+    ui.attachMenu(nullptr);
+    client.reset(); // saves the character and says goodbye
+    if (server) {
+        server->machine.step();
+        std::cout << "[server] final: " << server->machine.summary() << "\n";
+    }
+    window.setTitle("Andesite Sun");
+    return result;
+}
+
+int runFrontEnd(const Options& o, const andesite::GameData& data) {
+    andesite::Settings settings = andesite::Settings::load(settingsFile);
+    if (o.character != "Character") settings.character = o.character;
+    bg::os::SystemClock clock;
+    bg::sdl::SdlPlatform window("Andesite Sun", settings.windowWidth, settings.windowHeight, settings.vsync && o.vsync);
+    if (settings.fullscreen) window.setFullscreen(true);
+    applyVolumes(settings);
+    andesite::SoundBank* bank = sharedSound(data);
+    std::string status;
+    int frames = 0;
+    bool startNow = uiOpen.find("start") != std::string::npos;
+    while (true) {
+        enum class Next { Stay, Start, Join, Exit } next = startNow ? Next::Start : Next::Stay;
+        startNow = false;
+        std::string address;
+        andesite::Menu::Hooks hooks;
+        andesite::Menu* self = nullptr;
+        hooks.start = [&] { next = Next::Start; };
+        hooks.join = [&](const std::string& a) {
+            address = a;
+            next = Next::Join;
+        };
+        hooks.newCharacter = [&] {
+            // Keep the old save beside the new one, just in case.
+            std::error_code error;
+            const auto file = savesDir / (settings.character + ".sav");
+            if (std::filesystem::exists(file, error)) std::filesystem::rename(file, savesDir / (settings.character + ".sav.old"), error);
+            self->setCharacterLine(characterLine(data, settings.character));
+            self->setStatus("A new hero awaits. The old save is kept as " + settings.character + ".sav.old.");
+        };
+        hooks.exit = [&] { next = Next::Exit; };
+        hooks.videoChanged = [&] {
+            applyVideo(window, settings, o);
+            settings.save(settingsFile);
+        };
+        hooks.audioChanged = [&] { applyVolumes(settings); };
+        andesite::Menu menu(false, settings, hooks, window.windowSizes());
+        self = &menu;
+        menu.setCharacterLine(characterLine(data, settings.character));
+        menu.setStatus(status);
+        if (uiOpen.find("video") != std::string::npos) menu.show(andesite::Menu::Page::Video);
+        else if (uiOpen.find("audio") != std::string::npos) menu.show(andesite::Menu::Page::Audio);
+        else if (uiOpen.find("join") != std::string::npos) menu.show(andesite::Menu::Page::Join);
+        bg::FrameEventBuffer frame;
+        while (next == Next::Stay) {
+            frame.reset();
+            const uint32_t now = clock.nowMs();
+            window.poll(frame, now);
+            for (const bg::Event& e : frame.events()) {
+                if (e.type == bg::EventType::Quit) next = Next::Exit;
+                const auto payload = e.type == bg::EventType::Text ? frame.payload(e) : std::span<const uint8_t>{};
+                menu.takeEvent(e, std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size()));
+            }
+            if (bank != nullptr) bank->setLoop(andesite::SoundBank::MusicLoop, {"Music.Menu", "Music"}, audioSettings.music);
+            if (o.frames > 0 && ++frames >= o.frames) {
+                if (o.screenshot) window.requestScreenshot(*o.screenshot);
+                next = Next::Exit;
+            }
+            drawBackdrop(window, now);
+            menu.render(window, now);
+            window.endFrame();
+        }
+        settings.save(settingsFile);
+        if (next == Next::Exit) break;
+        const SessionResult result = runSession(o, data, settings, window, clock, next == Next::Join ? std::optional<std::string>(address) : std::nullopt);
+        status = result.status;
+        if (result.exitApp) break;
+    }
+    settings.save(settingsFile);
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -592,9 +809,11 @@ int main(int argc, char** argv) {
             std::error_code ec;
             const auto exe = std::filesystem::absolute(argv[0], ec);
             savesDir = (ec ? std::filesystem::current_path() : exe.parent_path()) / "saves";
+            settingsFile = savesDir.parent_path() / "settings.ini";
         }
         andesite::GameData data = andesite::GameData::load(dataDir);
         data.setDemoActive(o.demo);
+        if (o.mode == "play") return runFrontEnd(o, data);
         if (o.mode == "host") return runHost(o, data);
         if (o.mode == "server") return runServer(o, data);
         if (o.mode == "client") return runClient(o, data);

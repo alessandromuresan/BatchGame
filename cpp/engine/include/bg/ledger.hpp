@@ -16,6 +16,7 @@ enum class EventType : uint8_t {
     PointerPosition = 2, // a = x, b = y in window pixels
     Packet = 3,          // a = transport peer id, payload = datagram bytes
     Quit = 4,            // the user asked to close the application
+    Text = 5,            // typed text: payload = UTF-8 bytes (separate from the Key events)
 };
 
 /// One raw input event: a flat, fixed-size record. Its payload lives in the frame's arena.

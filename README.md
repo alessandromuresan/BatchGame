@@ -226,8 +226,18 @@ same scalar template as the shooter, so it runs in fixed point and contains no f
   panels. It also picks the music loop for where you are, and cross-fades it.
   `andesite/assets/audio/sfx/` holds the original's CC0 effects. The music stays out of git
   (see `assets/audio/README.md`).
+- **Menus.** Run with no mode, `andesite` opens the original's main menu (`andesite/menu.hpp`):
+  - Start hosts a game on `--port` with a new world seed. Join Game connects to a typed
+    address. New Character puts the save aside.
+  - Options has a Video page (window mode, resolution, VSync) and an Audio page (master, music
+    and effects volume).
+  - In a game, Esc opens Resume, Options, Leave Game (back to the menu) and Exit Game. On the
+    host it also shows the addresses others can join at.
+
+  Settings are kept in `settings.ini` beside the program.
 
 ```sh
+cpp/build/andesite                               # the main menu: Start, Join Game, Options
 cpp/build/andesite host --bots 2                 # click to walk; the portals lead to the levels
 cpp/build/andesite host --record run --seed 7
 cpp/build/andesite replay-server run.server.bgj --seed 7

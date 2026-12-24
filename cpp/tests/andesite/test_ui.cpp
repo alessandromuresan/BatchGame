@@ -2,6 +2,12 @@
 // vendor, the belt keys, and the UI taking clicks before the world.
 #include <doctest/doctest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+#include "andesite/menu.hpp"
+#include "andesite/settings.hpp"
 #include "andesite/ui.hpp"
 #include "harness.hpp"
 
@@ -134,4 +140,155 @@ TEST_CASE("ui: panels take clicks before the world") {
     t.client().input.click({static_cast<int>(layout.menuQuit.x + 10), static_cast<int>(layout.menuQuit.y + 10)});
     t.session.run(50);
     CHECK(ui.quitRequested());
+}
+
+namespace {
+
+bg::FrameEventBuffer& scratchFrame() {
+    static bg::FrameEventBuffer f;
+    return f;
+}
+
+void clickAt(Menu& m, const ui::Rect& box, float fx = 0.5f) {
+    auto& f = scratchFrame();
+    f.reset();
+    bg::pushPointer(f, 0, static_cast<int>(box.x + box.w * fx), static_cast<int>(box.y + box.h / 2));
+    bg::pushKey(f, 0, bg::Key::MouseLeft, true);
+    bg::pushKey(f, 0, bg::Key::MouseLeft, false);
+    for (const auto& e : f.events()) m.takeEvent(e);
+}
+
+void key(Menu& m, bg::Key k) {
+    auto& f = scratchFrame();
+    f.reset();
+    bg::pushKey(f, 0, k, true);
+    bg::pushKey(f, 0, k, false);
+    for (const auto& e : f.events()) m.takeEvent(e);
+}
+
+} // namespace
+
+TEST_CASE("menu: buttons, pages, sliders, choices and the address box") {
+    Settings settings;
+    int started = 0, newCharacters = 0, video = 0, audio = 0;
+    std::string joined;
+    Menu::Hooks hooks;
+    hooks.start = [&] { started++; };
+    hooks.join = [&](const std::string& a) { joined = a; };
+    hooks.newCharacter = [&] { newCharacters++; };
+    hooks.videoChanged = [&] { video++; };
+    hooks.audioChanged = [&] { audio++; };
+    Menu menu(false, settings, hooks, {{1280, 800}, {1600, 1000}});
+
+    clickAt(menu, *menu.boxOf("Start"));
+    CHECK(started == 1);
+    // New Character asks first.
+    clickAt(menu, *menu.boxOf("New Character"));
+    CHECK(newCharacters == 0);
+    clickAt(menu, *menu.boxOf("Really start over?"));
+    CHECK(newCharacters == 1);
+
+    // Options -> Audio: dragging the music slider to the far left mutes it.
+    clickAt(menu, *menu.boxOf("Options"));
+    CHECK(menu.page() == Menu::Page::Options);
+    clickAt(menu, *menu.boxOf("Audio"));
+    REQUIRE(menu.page() == Menu::Page::Audio);
+    clickAt(menu, *menu.boxOf("Music"), 0.0f);
+    CHECK(settings.musicVolume == doctest::Approx(0.0));
+    CHECK(audio >= 1);
+    clickAt(menu, *menu.boxOf("Music"), 0.99f);
+    CHECK(settings.musicVolume == doctest::Approx(1.0));
+    key(menu, bg::Key::Escape);
+    CHECK(menu.page() == Menu::Page::Options);
+
+    // Video: choices cycle; nothing changes until Apply.
+    clickAt(menu, *menu.boxOf("Video"));
+    clickAt(menu, *menu.boxOf("Window mode"), 0.9f);
+    clickAt(menu, *menu.boxOf("Resolution"), 0.9f);
+    clickAt(menu, *menu.boxOf("VSync"));
+    CHECK(!settings.fullscreen);
+    CHECK(video == 0);
+    clickAt(menu, *menu.boxOf("Apply"));
+    CHECK(video == 1);
+    CHECK(settings.fullscreen);
+    CHECK(settings.windowWidth == 1600);
+    CHECK(!settings.vsync);
+    key(menu, bg::Key::Escape);
+    key(menu, bg::Key::Escape);
+    CHECK(menu.page() == Menu::Page::Main);
+
+    // Join: type an address, fix a typo, press Enter.
+    clickAt(menu, *menu.boxOf("Join Game"));
+    REQUIRE(menu.page() == Menu::Page::Join);
+    auto& f = scratchFrame();
+    f.reset();
+    const std::string typed = "10.0.0.99";
+    f.pushWithPayload(bg::EventType::Text, 0, std::span(reinterpret_cast<const uint8_t*>(typed.data()), typed.size()));
+    for (const auto& e : f.events()) {
+        const auto p = f.payload(e);
+        menu.takeEvent(e, std::string_view(reinterpret_cast<const char*>(p.data()), p.size()));
+    }
+    key(menu, bg::Key::Backspace);
+    key(menu, bg::Key::Enter);
+    CHECK(joined == "10.0.0.9");
+    CHECK(settings.lastJoinAddress == "10.0.0.9");
+}
+
+TEST_CASE("menu: settings survive a round trip, and bad values fall back") {
+    const auto file = std::filesystem::temp_directory_path() / "andesite_settings_test.ini";
+    Settings s;
+    s.masterVolume = 0.25f;
+    s.fullscreen = true;
+    s.windowWidth = 1600;
+    s.lastJoinAddress = "host:1234";
+    s.character = "Zalmo";
+    REQUIRE(s.save(file));
+    const Settings back = Settings::load(file);
+    CHECK(back.masterVolume == doctest::Approx(0.25));
+    CHECK(back.fullscreen);
+    CHECK(back.windowWidth == 1600);
+    CHECK(back.lastJoinAddress == "host:1234");
+    CHECK(back.character == "Zalmo");
+    {
+        std::ofstream out(file);
+        out << "master_volume = loud\nwindow_width = 5\nsomething_new = kept\n";
+    }
+    const Settings odd = Settings::load(file);
+    CHECK(odd.masterVolume == doctest::Approx(1.0));
+    CHECK(odd.windowWidth == 640);
+    REQUIRE(odd.save(file));
+    {
+        std::ifstream in(file);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(text.find("something_new = kept") != std::string::npos);
+    }
+    std::filesystem::remove(file);
+}
+
+TEST_CASE("ui: Escape opens the app's menu in game; Resume and Leave work through it") {
+    Town<bg::Fixed12> t;
+    GameUi<bg::Fixed12> ui(t.client().game, t.client().controller);
+    Settings settings;
+    Menu::Hooks hooks;
+    hooks.resume = [&] { ui.closeMenu(); };
+    hooks.leave = [&] { ui.requestLeave(); };
+    hooks.exit = [&] { ui.requestExit(); };
+    Menu menu(true, settings, hooks);
+    ui.attachMenu(&menu);
+    t.client().input.press(bg::Key::Escape);
+    t.session.run(50);
+    REQUIRE(ui.menuOpen());
+    const auto resume = *menu.boxOf("Resume");
+    t.client().input.click({static_cast<int>(resume.x + 20), static_cast<int>(resume.y + 20)});
+    t.session.run(50);
+    CHECK(!ui.menuOpen());
+    t.client().input.press(bg::Key::Escape);
+    t.session.run(50);
+    REQUIRE(ui.menuOpen());
+    const auto leave = *menu.boxOf("Leave Game");
+    t.client().input.click({static_cast<int>(leave.x + 20), static_cast<int>(leave.y + 20)});
+    t.session.run(50);
+    CHECK(ui.quitRequested());
+    CHECK(!ui.exitRequested());
+    ui.attachMenu(nullptr);
 }

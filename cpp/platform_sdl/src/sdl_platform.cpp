@@ -106,6 +106,12 @@ void SdlPlatform::poll(FrameEventBuffer& frame, uint32_t now) {
             break;
         }
 
+        case SDL_TEXTINPUT: {
+            const auto length = static_cast<size_t>(SDL_strlen(ev.text.text));
+            frame.pushWithPayload(EventType::Text, now, std::span(reinterpret_cast<const uint8_t*>(ev.text.text), length));
+            break;
+        }
+
         case SDL_MOUSEMOTION:
             // Coalesce: only the last position of the frame matters.
             pointerMoved = true;
@@ -170,6 +176,33 @@ void SdlPlatform::endFrame() {
     }
     SDL_GL_SwapWindow(window_);
     if (pace_) waitForNextFrame();
+}
+
+void SdlPlatform::setFullscreen(bool fullscreen) {
+    SDL_SetWindowFullscreen(window_, fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    SDL_GL_GetDrawableSize(window_, &width_, &height_);
+}
+
+bool SdlPlatform::fullscreen() const { return (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0; }
+
+void SdlPlatform::setWindowSize(int width, int height) {
+    if (fullscreen()) return;
+    SDL_SetWindowSize(window_, width, height);
+    SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    SDL_GL_GetDrawableSize(window_, &width_, &height_);
+}
+
+void SdlPlatform::setTitle(const std::string& title) { SDL_SetWindowTitle(window_, title.c_str()); }
+
+std::vector<std::pair<int, int>> SdlPlatform::windowSizes() const {
+    static constexpr std::pair<int, int> Common[] = {{1024, 640}, {1280, 720}, {1280, 800}, {1440, 900}, {1600, 900}, {1600, 1000}, {1920, 1080}, {1920, 1200}, {2560, 1440}};
+    SDL_Rect usable{0, 0, 1920, 1080};
+    SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(window_), &usable);
+    std::vector<std::pair<int, int>> out;
+    for (const auto& s : Common)
+        if (s.first <= usable.w && s.second <= usable.h - 40) out.push_back(s);
+    if (out.empty()) out.push_back({1024, 640});
+    return out;
 }
 
 void SdlPlatform::waitForNextFrame() {
