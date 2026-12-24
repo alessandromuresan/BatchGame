@@ -58,6 +58,7 @@ public:
         Feedback what;
         uint8_t arg;
         uint32_t at;
+        uint32_t seq; // counts every event ever heard (listeners that do not clear keep their place)
     };
     const std::vector<FeedbackEvent>& feedback() const { return feedback_; }
     /// Presentation drains them once heard.
@@ -132,7 +133,7 @@ public:
             if (message.size() >= 3) {
                 const auto what = static_cast<Feedback>(message[1]);
                 if (what == Feedback::Restored) restored_ = true;
-                if (feedback_.size() < 64) feedback_.push_back({what, message[2], nowMs_});
+                if (feedback_.size() < 64) feedback_.push_back({what, message[2], nowMs_, ++feedbackSeq_});
             }
             break;
         case ServerMessage::GameComplete:
@@ -199,6 +200,7 @@ private:
     uint32_t diedAt_ = 0;
     uint32_t gameCompleteAt_ = 0;
     std::vector<FeedbackEvent> feedback_;
+    uint32_t feedbackSeq_ = 0;
     std::optional<CharacterSave> save_;
     bool restored_ = false;
     std::vector<std::vector<uint8_t>> outgoing_;

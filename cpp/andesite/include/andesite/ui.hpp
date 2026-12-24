@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -187,6 +188,8 @@ public:
     GameUi& operator=(const GameUi&) = delete;
 
     bg::ui::TextPainter& textPainter() { return text_; }
+    /// Plays UI sounds (UI.Open, UI.Close) through the owner's sound director.
+    void setSoundHook(std::function<void(const std::string&)> play) { sound_ = std::move(play); }
     /// The menu asked to leave the game.
     bool quitRequested() const { return quit_; }
     bool menuOpen() const { return menu_; }
@@ -308,6 +311,10 @@ public:
         }
         trackShop(s, hero);
         if (game_.gameComplete() && !endShown_ && nowMs - game_.gameCompleteAt() >= Tuning::GameEndDelayMs) endShown_ = true;
+
+        const int panels = (inventory_ ? 1 : 0) + (character_ ? 1 : 0) + (shop_ >= 0 ? 1 : 0);
+        if (sound_ && panels != panelsOpen_) sound_(panels > panelsOpen_ ? "UI.Open" : "UI.Close");
+        panelsOpen_ = panels;
 
         drawNpcNames(r, npcs);
         drawLabels(r, s, items);
@@ -1031,6 +1038,8 @@ private:
     uint32_t now_ = 0;
     bool inventory_ = false, character_ = false, automap_ = false, menu_ = false, popup_ = false, quit_ = false;
     bool pointsVisible_ = false, talkAtStart_ = false;
+    int panelsOpen_ = 0;
+    std::function<void(const std::string&)> sound_;
     bool endShown_ = false, endDismissed_ = false;
     int shop_ = -1;
     size_t greetingPick_ = 0;

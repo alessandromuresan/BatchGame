@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "andesite/audio.hpp"
 #include "andesite/bot.hpp"
 #include "andesite/client_game.hpp"
 #include "andesite/controller.hpp"
@@ -25,6 +26,7 @@
 #include "bg/input.hpp"
 #include "bg/net.hpp"
 #include "bg/os/os_platform.hpp"
+#include "bg/sdl/sdl_audio.hpp"
 #include "bg/sdl/sdl_platform.hpp"
 #include "bg/server.hpp"
 
@@ -48,6 +50,9 @@ options:
   --demo              demo build rules (demo.json: only its levels open)
   --character NAME    the character save to play (saves/NAME.sav beside the program; default Character)
   --no-save           start a fresh hero and write nothing (automated runs never save)
+  --no-audio          no sound
+  --volume V          effects volume 0..1 (default 1)
+  --music-volume V    music volume 0..1 (default 0.8)
 debugging:
   --frames N          stop after N frames
   --screenshot FILE   save the last frame as PNG (with --frames)
@@ -62,6 +67,11 @@ debugging:
 
 /// Panels the windowed client opens at start (the --ui debugging aid).
 std::string uiOpen;
+
+struct AudioSettings {
+    bool enabled = true;
+    float effects = 1.0f, music = 0.8f;
+} audioSettings;
 
 struct Options {
     std::string mode = "host";
@@ -124,6 +134,9 @@ Options parse(int argc, char** argv) {
         else if (arg == "--autoplay") o.autoplay = static_cast<uint32_t>(std::stoul(value()));
         else if (arg == "--character") o.character = value();
         else if (arg == "--no-save") o.noSave = true;
+        else if (arg == "--no-audio") audioSettings.enabled = false;
+        else if (arg == "--volume") audioSettings.effects = std::clamp(std::stof(value()), 0.0f, 1.0f);
+        else if (arg == "--music-volume") audioSettings.music = std::clamp(std::stof(value()), 0.0f, 1.0f);
         else if (arg == "--ui") uiOpen = value();
         else if (arg == "--walk") {
             const std::string v = value();
@@ -242,6 +255,23 @@ andesite::CharacterArt* sharedArt() {
     return art.get();
 }
 
+/// Sound for the windowed client: one mixer, its device and the sound files (assets/audio).
+andesite::SoundBank* sharedSound(const andesite::GameData& data) {
+    static std::unique_ptr<bg::audio::Mixer> mixer;
+    static std::unique_ptr<bg::sdl::SdlAudio> device;
+    static std::unique_ptr<andesite::SoundBank> bank;
+    if (!audioSettings.enabled) return nullptr;
+    if (!bank) {
+        mixer = std::make_unique<bg::audio::Mixer>(48000);
+        device = std::make_unique<bg::sdl::SdlAudio>(*mixer);
+        if (!device->ok()) std::cout << "[client] no audio device: " << device->error() << "\n";
+        const std::string dir = (std::filesystem::path(assetsDir) / "audio").string();
+        bank = std::make_unique<andesite::SoundBank>(*mixer, data, dir);
+        std::cout << "[client] " << bank->fileCount() << " sound files in " << dir << "\n";
+    }
+    return bank.get();
+}
+
 /// The local character save (the original's ASCharacterSaves): loaded before joining, written
 /// every few seconds when it changed, and when leaving.
 class CharacterStore {
@@ -297,6 +327,12 @@ public:
         : parts_(parts), client_(sender, parts.controller, parts.game, Config::TicksPerSecond), clock_(clock), source_(source), window_(window),
           replay_(replay) {
         if (window != nullptr) parts.view.setArt(sharedArt());
+        if (window != nullptr && parts.ui)
+            if (andesite::SoundBank* bank = sharedSound(parts.game.data())) {
+                sound_ = std::make_unique<andesite::SoundDirector<S>>(*bank, parts.game);
+                sound_->setVolumes(audioSettings.effects, audioSettings.music);
+                parts.ui->setSoundHook([this](const std::string& event) { sound_->play2d(event); });
+            }
     }
     ~ClientMachine() {
         if (store_) store_->maybeSave(parts_.game, clock_.nowMs(), true);
@@ -329,6 +365,7 @@ public:
         client_.processFrame(frame_);
         for (const auto& message : parts_.game.takeOutgoing()) client_.sendMessage(message);
         if (store_) store_->maybeSave(parts_.game, frame_.frameTime(), false);
+        if (sound_) sound_->update(frame_.frameTime()); // before the UI drains the feedback
         if (window_ != nullptr) parts_.view.render(*window_, frame_.frameTime());
         if (hasUi && parts_.ui->quitRequested()) quit = true;
         return !quit && client_.state() != bg::ConnectionState::Rejected;
@@ -356,6 +393,7 @@ private:
     }
 
     ClientParts& parts_;
+    std::unique_ptr<andesite::SoundDirector<S>> sound_;
 
 public:
     /// What the client sees (visual checks: printed with the screenshot).

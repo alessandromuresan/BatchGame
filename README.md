@@ -212,6 +212,20 @@ same scalar template as the shooter, so it runs in fixed point and contains no f
 
   The UI takes input before the world, so a click on a panel never walks the hero. The belt
   keys are 1-4.
+- **Sound.** The engine has a WAV decoder and a software mixer (`bg/audio.hpp`): voices with
+  volume, pitch, equal-power pan, loops and fades, a voice cap, and a soft limiter. The SDL layer
+  only opens the device and pulls frames from it (`bg/sdl/sdl_audio.hpp`).
+  `andesite/audio.hpp` ports the original's named sound events, which are tuned in
+  `sounds.json`:
+  - `Hero.Attack` plays `Hero_Attack.wav` or a random `_2` .. `_8` variant;
+  - character actions try `<Id>.<Action>` first, then `Hero.` / `Enemy.`;
+  - 3D sounds fade with distance from the local hero and pan across the screen.
+
+  The director turns what the client sees into those events: actions, footsteps, loot falling,
+  bolt impacts, the charge warning, pickups, trading, levels, portals, the boss's death and UI
+  panels. It also picks the music loop for where you are, and cross-fades it.
+  `andesite/assets/audio/sfx/` holds the original's CC0 effects. The music stays out of git
+  (see `assets/audio/README.md`).
 
 ```sh
 cpp/build/andesite host --bots 2                 # click to walk; the portals lead to the levels
@@ -221,6 +235,7 @@ cpp/build/andesite host --start-region 6 --autoplay 5   # watch a bot fight in a
 cpp/build/andesite host --start-region 6 --spawn Husk,Brute,Slinger   # an arena
 cpp/build/andesite host --character Zalmo        # play (and save) the character "Zalmo"
 cpp/build/andesite host --no-save --ui shop      # walk to Ciotin and open his shop
+cpp/build/andesite host --music-volume 0.4       # quieter music (--no-audio: none)
 ```
 
 ## Known simplifications
