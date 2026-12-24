@@ -551,25 +551,24 @@ private:
         const ItemsDef& d = game_.data().items();
         for (const SnapshotGroundItem& g : latest.groundItems) {
             const float x = static_cast<float>(g.x), y = static_cast<float>(g.y);
+            // The original's pickup: one flat block (32 x 20 x 8 uu) in the base's or potion's colour, gold for gold.
             bg::Color color{150, 150, 150, 255};
-            float size = 14, emissive = 0.15f;
+            float emissive = 0.15f;
             if (g.item.kind == ItemKind::Gold) {
                 color = {230, 185, 60, 255};
-                size = 9;
                 emissive = 0.35f + 0.15f * std::sin(static_cast<float>(nowMs) / 200.0f + static_cast<float>(g.id));
             } else if (g.item.kind == ItemKind::Potion && g.item.base >= 0) {
                 color = view::toDisplay(d.potions[static_cast<size_t>(g.item.base)].color, 0.2f);
-                size = 10;
                 emissive = 0.4f;
             } else if (g.item.base >= 0) {
                 color = view::toDisplay(d.bases[static_cast<size_t>(g.item.base)].color, 0.05f);
                 if (g.item.rarity == ItemRarity::Unique) emissive = 0.45f;
             }
             const float yaw = static_cast<float>(g.id % 16) * 0.39f;
-            r.drawMesh(cube_, Mat4::translation({x, size * 0.5f, y}) * Mat4::rotationY(yaw) * Mat4::scaling({size * 1.6f, size, size}), color, emissive);
+            r.drawMesh(cube_, Mat4::translation({x, 4, y}) * Mat4::rotationY(yaw) * Mat4::scaling({32, 8, 20}), color, emissive);
             ScreenAnchor a;
             a.id = g.id;
-            if (const auto p = camera_.worldToScreen({x, size + 26, y}, width_, height_)) {
+            if (const auto p = camera_.worldToScreen({x, 34, y}, width_, height_)) {
                 a.x = p->x;
                 a.y = p->y;
                 a.onScreen = p->x > -100 && p->y > -40 && p->x < static_cast<float>(width_) + 100 && p->y < static_cast<float>(height_) + 40;
