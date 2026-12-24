@@ -106,7 +106,10 @@ template <bg::SimScalar S>
 class Session {
 public:
     explicit Session(int clientCount, uint32_t latencyMs = 0, std::ostream* serverJournal = nullptr, uint32_t seed = 0x5EED1234u)
-        : network_(clock, latencyMs), serverSource_(clock, {&network_.server()}, serverJournal), server(serverSource_, network_.server(), seed) {
+        : Session(clientCount, bg::NetworkConditions{latencyMs}, serverJournal, seed) {}
+
+    Session(int clientCount, const bg::NetworkConditions& conditions, std::ostream* serverJournal = nullptr, uint32_t seed = 0x5EED1234u)
+        : network_(clock, conditions), serverSource_(clock, {&network_.server()}, serverJournal), server(serverSource_, network_.server(), seed) {
         for (int i = 0; i < clientCount; i++) clients.push_back(std::make_unique<TestClient<S>>(clock, network_.createClient()));
     }
 

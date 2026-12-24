@@ -32,20 +32,39 @@ public:
 };
 
 enum class MessageType : uint8_t {
-    Hello = 1,      // client -> server: [type]
-    Welcome = 2,    // server -> client: [type][player id u8]
-    Commands = 3,   // client -> server: [type][count u8] then count x ([tick i32][command bytes])
-    Snapshot = 4,   // server -> client: [type][server tick i32][acked command tick i32][game payload]
-    Bye = 5,        // client -> server: [type]
-    ServerFull = 6, // server -> client: [type]
+    Hello = 1,        // client -> server: [type][protocol version u8]
+    Welcome = 2,      // server -> client: [type][player id u8]
+    Commands = 3,     // client -> server: [type][snapshot ack i32][reliable section][count u8] then count x ([tick i32][command])
+    Snapshot = 4,     // server -> client: [type][server tick i32][acked command tick i32][base tick i32]
+                      //                   [fragment u8][fragment count u8][reliable section][delta bytes]
+    Bye = 5,          // client -> server: [type]
+    ServerFull = 6,   // server -> client: [type]
+    WrongVersion = 7, // server -> client: [type][server's protocol version u8]
 };
 
 namespace protocol {
-/// Stay under a typical MTU so datagrams are never fragmented.
+constexpr uint8_t Version = 2;
+/// Stay under a typical MTU so datagrams are never fragmented by IP.
 constexpr size_t MaxPacketSize = 1200;
-constexpr size_t SnapshotHeaderSize = 9;
-constexpr size_t MaxSnapshotPayload = MaxPacketSize - SnapshotHeaderSize;
+constexpr size_t SnapshotHeaderSize = 15;
+constexpr size_t CommandsHeaderSize = 5;
+/// The largest snapshot a game may write; it travels delta-encoded, split across packets.
+constexpr size_t MaxSnapshotSize = 64 * 1024;
+constexpr size_t MaxSnapshotFragments = 255;
+/// Most reliable-stream bytes one packet carries; the rest is left for snapshots or commands.
+constexpr size_t ReliableBudget = 512;
+/// Snapshots both ends remember, as delta baselines.
+constexpr size_t SnapshotHistory = 32;
 } // namespace protocol
+
+/// Network conditions for the loopback network (tests): seeded, so runs repeat exactly.
+struct NetworkConditions {
+    uint32_t latencyMs = 0;
+    uint32_t jitterMs = 0;    // extra random delay, 0..jitter: this is what reorders packets
+    int lossPercent = 0;
+    int duplicatePercent = 0;
+    uint32_t seed = 0xC0FFEEu;
+};
 
 /// Serializes any trivially copyable command as raw bytes. Every target we care about
 /// (x86, ARM, the PS1's MIPS) is little-endian; give command structs 1-byte packing.
@@ -63,11 +82,12 @@ struct CommandCodec {
     }
 };
 
-/// An in-memory network for tests: one server endpoint, any number of clients, optional
-/// fixed latency. On the server, client N is peer N (starting at 1).
+/// An in-memory network for tests: one server endpoint, any number of clients, simulated
+/// latency, jitter, loss and duplication. On the server, client N is peer N (starting at 1).
 class LoopbackNetwork {
 public:
     explicit LoopbackNetwork(IClock& clock, uint32_t latencyMs = 0);
+    LoopbackNetwork(IClock& clock, const NetworkConditions& conditions);
     ~LoopbackNetwork();
     LoopbackNetwork(const LoopbackNetwork&) = delete;
     LoopbackNetwork& operator=(const LoopbackNetwork&) = delete;
@@ -80,8 +100,12 @@ private:
     class ServerEndpoint;
     class ClientEndpoint;
 
+    /// Returns the delivery delays for one packet: empty if lost, two if duplicated.
+    std::vector<uint32_t> plan();
+
     IClock& clock_;
-    uint32_t latencyMs_;
+    NetworkConditions conditions_;
+    uint32_t rng_;
     std::unique_ptr<ServerEndpoint> server_;
     std::vector<std::unique_ptr<ClientEndpoint>> clients_;
 };

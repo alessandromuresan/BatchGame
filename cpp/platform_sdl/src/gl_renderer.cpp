@@ -35,6 +35,9 @@ constexpr GLenum GL_TRIANGLES = 0x0004, GL_UNSIGNED_INT = 0x1405, GL_FLOAT = 0x1
 constexpr GLenum GL_ARRAY_BUFFER = 0x8892, GL_ELEMENT_ARRAY_BUFFER = 0x8893, GL_STATIC_DRAW = 0x88E4, GL_STREAM_DRAW = 0x88E0;
 constexpr GLenum GL_VERTEX_SHADER = 0x8B31, GL_FRAGMENT_SHADER = 0x8B30, GL_COMPILE_STATUS = 0x8B81, GL_LINK_STATUS = 0x8B82;
 constexpr GLenum GL_BGRA = 0x80E1, GL_PACK_ALIGNMENT = 0x0D05;
+constexpr GLenum GL_FRAMEBUFFER = 0x8D40, GL_READ_FRAMEBUFFER = 0x8CA8, GL_DRAW_FRAMEBUFFER = 0x8CA9, GL_RENDERBUFFER = 0x8D41;
+constexpr GLenum GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_DEPTH_ATTACHMENT = 0x8D00, GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
+constexpr GLenum GL_RGBA8 = 0x8058, GL_DEPTH_COMPONENT24 = 0x81A6, GL_NEAREST = 0x2600, GL_MAX_SAMPLES = 0x8D57;
 constexpr GLboolean GL_FALSE = 0, GL_TRUE = 1;
 
 #define BG_GL_FUNCTIONS(X)                                                                          \
@@ -80,7 +83,18 @@ constexpr GLboolean GL_FALSE = 0, GL_TRUE = 1;
     X(void, EnableVertexAttribArray, GLuint)                                                        \
     X(void, VertexAttribPointer, GLuint, GLint, GLenum, GLboolean, GLsizei, const void*)            \
     X(void, DrawElements, GLenum, GLsizei, GLenum, const void*)                                     \
-    X(void, DrawArrays, GLenum, GLint, GLsizei)
+    X(void, DrawArrays, GLenum, GLint, GLsizei)                                                     \
+    X(void, GetIntegerv, GLenum, GLint*)                                                            \
+    X(void, GenFramebuffers, GLsizei, GLuint*)                                                      \
+    X(void, DeleteFramebuffers, GLsizei, const GLuint*)                                             \
+    X(void, BindFramebuffer, GLenum, GLuint)                                                        \
+    X(GLenum, CheckFramebufferStatus, GLenum)                                                       \
+    X(void, FramebufferRenderbuffer, GLenum, GLenum, GLenum, GLuint)                                \
+    X(void, GenRenderbuffers, GLsizei, GLuint*)                                                     \
+    X(void, DeleteRenderbuffers, GLsizei, const GLuint*)                                            \
+    X(void, BindRenderbuffer, GLenum, GLuint)                                                       \
+    X(void, RenderbufferStorageMultisample, GLenum, GLsizei, GLenum, GLsizei, GLsizei)              \
+    X(void, BlitFramebuffer, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)
 
 struct Gl {
 #define BG_GL_MEMBER(ret, name, ...) ret(BG_GLAPI* name)(__VA_ARGS__) = nullptr;
@@ -169,6 +183,51 @@ struct GlRenderer::Impl {
     gfx::Mat4 viewProjection = gfx::Mat4::identity();
     int width = 1, height = 1;
 
+    // The scene renders offscreen: a multisampled target, resolved into a plain one that is
+    // copied to the window and read for screenshots. The window's own pixels are undefined
+    // wherever it is covered, so they are never read back.
+    struct Target {
+        GLuint framebuffer = 0, color = 0, depth = 0;
+    };
+    Target scene, resolved;
+    int targetWidth = 0, targetHeight = 0;
+    GLint samples = 0;
+
+    void destroy(Target& t) {
+        if (t.framebuffer != 0) gl.DeleteFramebuffers(1, &t.framebuffer);
+        if (t.color != 0) gl.DeleteRenderbuffers(1, &t.color);
+        if (t.depth != 0) gl.DeleteRenderbuffers(1, &t.depth);
+        t = {};
+    }
+
+    Target create(int w, int h, GLint sampleCount, bool withDepth) {
+        Target t;
+        gl.GenFramebuffers(1, &t.framebuffer);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+        gl.GenRenderbuffers(1, &t.color);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, t.color);
+        gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, sampleCount, GL_RGBA8, w, h);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, t.color);
+        if (withDepth) {
+            gl.GenRenderbuffers(1, &t.depth);
+            gl.BindRenderbuffer(GL_RENDERBUFFER, t.depth);
+            gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, sampleCount, GL_DEPTH_COMPONENT24, w, h);
+            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.depth);
+        }
+        if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) throw std::runtime_error("offscreen framebuffer incomplete");
+        return t;
+    }
+
+    void ensureTargets(int w, int h) {
+        if (w == targetWidth && h == targetHeight) return;
+        destroy(scene);
+        destroy(resolved);
+        scene = create(w, h, samples, true);
+        resolved = create(w, h, 0, false);
+        targetWidth = w;
+        targetHeight = h;
+    }
+
     explicit Impl(Loader load) : gl(load) {}
 
     GLuint compile(GLenum type, const char* source) {
@@ -234,6 +293,10 @@ GlRenderer::GlRenderer(Loader load) : impl_(std::make_unique<Impl>(load)) {
     gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(OverlayVertexData), reinterpret_cast<const void*>(offsetof(OverlayVertexData, r)));
     gl.BindVertexArray(0);
 
+    GLint maxSamples = 0;
+    gl.GetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+    d.samples = std::min<GLint>(4, maxSamples);
+
     gl.FrontFace(GL_CCW);
     gl.CullFace(GL_BACK);
     gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -242,6 +305,8 @@ GlRenderer::GlRenderer(Loader load) : impl_(std::make_unique<Impl>(load)) {
 
 GlRenderer::~GlRenderer() {
     auto& d = *impl_;
+    d.destroy(d.scene);
+    d.destroy(d.resolved);
     for (auto& m : d.meshes) {
         d.gl.DeleteBuffers(1, &m.vbo);
         d.gl.DeleteBuffers(1, &m.ebo);
@@ -283,6 +348,8 @@ void GlRenderer::beginFrame(int width, int height, Color clear, const gfx::Camer
     d.overlay.clear();
     d.viewProjection = camera.projection(static_cast<float>(width) / static_cast<float>(height)) * camera.view();
 
+    d.ensureTargets(width, height);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, d.scene.framebuffer);
     gl.Viewport(0, 0, width, height);
     gl.ClearColor(channel(clear.r), channel(clear.g), channel(clear.b), 1);
     gl.DepthMask(GL_TRUE);
@@ -344,26 +411,37 @@ void GlRenderer::finishFrame() {
     auto& d = *impl_;
     auto& gl = d.gl;
     gl.BindVertexArray(0);
-    if (d.overlay.empty()) return;
+    if (!d.overlay.empty()) {
+        gl.Disable(GL_DEPTH_TEST);
+        gl.Disable(GL_CULL_FACE);
+        gl.UseProgram(d.overlayProgram);
+        gl.Uniform2f(d.uViewport, static_cast<float>(d.width), static_cast<float>(d.height));
+        gl.BindVertexArray(d.overlayVao);
+        gl.BindBuffer(GL_ARRAY_BUFFER, d.overlayVbo);
+        gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(d.overlay.size() * sizeof(OverlayVertexData)), d.overlay.data(), GL_STREAM_DRAW);
+        gl.DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(d.overlay.size()));
+        gl.BindVertexArray(0);
+    }
 
-    gl.Disable(GL_DEPTH_TEST);
-    gl.Disable(GL_CULL_FACE);
-    gl.UseProgram(d.overlayProgram);
-    gl.Uniform2f(d.uViewport, static_cast<float>(d.width), static_cast<float>(d.height));
-    gl.BindVertexArray(d.overlayVao);
-    gl.BindBuffer(GL_ARRAY_BUFFER, d.overlayVbo);
-    gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(d.overlay.size() * sizeof(OverlayVertexData)), d.overlay.data(), GL_STREAM_DRAW);
-    gl.DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(d.overlay.size()));
-    gl.BindVertexArray(0);
+    // Resolve the samples, then copy to the window.
+    gl.BindFramebuffer(GL_READ_FRAMEBUFFER, d.scene.framebuffer);
+    gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, d.resolved.framebuffer);
+    gl.BlitFramebuffer(0, 0, d.width, d.height, 0, 0, d.width, d.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    gl.BindFramebuffer(GL_READ_FRAMEBUFFER, d.resolved.framebuffer);
+    gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    gl.BlitFramebuffer(0, 0, d.width, d.height, 0, 0, d.width, d.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 std::vector<uint8_t> GlRenderer::readPixelsBgra() const {
     auto& d = *impl_;
     const auto w = static_cast<size_t>(d.width), h = static_cast<size_t>(d.height);
     std::vector<uint8_t> bottomUp(w * h * 4);
-    d.gl.ReadBuffer(GL_BACK);
+    d.gl.BindFramebuffer(GL_READ_FRAMEBUFFER, d.resolved.framebuffer);
+    d.gl.ReadBuffer(GL_COLOR_ATTACHMENT0);
     d.gl.PixelStorei(GL_PACK_ALIGNMENT, 1);
     d.gl.ReadPixels(0, 0, d.width, d.height, GL_BGRA, GL_UNSIGNED_BYTE, bottomUp.data());
+    d.gl.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 
     std::vector<uint8_t> topDown(bottomUp.size());
     const size_t stride = w * 4;

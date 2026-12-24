@@ -56,24 +56,17 @@ SdlPlatform::SdlPlatform(const std::string& title, int width, int height, bool p
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO) != 0) throw sdlError("SDL_Init");
 
-    // OpenGL 3.3 core with a depth buffer; try 4x MSAA first and fall back to none.
-    for (const int samples : {4, 0}) {
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 0 ? 1 : 0);
-        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
-
-        window_ = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
-                                   SDL_WINDOW_SHOWN | SDL_WINDOW_OPENGL);
-        if (window_ != nullptr) glContext_ = SDL_GL_CreateContext(window_);
-        if (glContext_ != nullptr) break;
-        if (window_ != nullptr) SDL_DestroyWindow(window_);
-        window_ = nullptr;
-    }
-    if (window_ == nullptr || glContext_ == nullptr) throw sdlError("creating an OpenGL 3.3 window");
+    // OpenGL 3.3 core. The renderer draws into its own multisampled framebuffer, so the
+    // window needs neither depth nor multisampling.
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    window_ = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, SDL_WINDOW_SHOWN | SDL_WINDOW_OPENGL);
+    if (window_ == nullptr) throw sdlError("SDL_CreateWindow");
+    glContext_ = SDL_GL_CreateContext(window_);
+    if (glContext_ == nullptr) throw sdlError("creating an OpenGL 3.3 context");
 
     // No vsync: on the development machine every Windows backend got it wrong (Direct3D 9 presented
     // every other vblank, Direct3D 11 from this source build ~4 fps, OpenGL ignored it).

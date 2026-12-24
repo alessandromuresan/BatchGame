@@ -81,6 +81,19 @@ in the simulation**. The tests also instantiate everything with `float`.
   It converts the pointer pixel to the world point where shots fly, and screen-relative WASD to world
   directions. The mapper sees it only through the integer `IViewProjection` interface, so commands
   are still plain world integers and the server is unchanged. Bots aim through the same projection.
+- **Networking.** Every snapshot is XOR-delta encoded against the newest one the client has
+  acknowledged, then run-length encoded, so unchanged state costs almost nothing. Snapshots can be
+  up to 64 KB and are split across packets. The game sets how often they are sent.
+  Each connection also has a reliable, ordered message stream in both directions, carried inside
+  the regular packets. Receivers keep segments that arrive early and report gaps, so only missing
+  bytes are resent. It is for one-shot actions (buy, equip, spend a point) and large transfers
+  (a character save, inventory contents) that must arrive exactly once. Clients and servers check
+  a protocol version. The loopback test network can simulate seeded latency, jitter, loss and
+  duplication.
+- **ARPG building blocks.** Fixed-point `sin`, `cos` and `atan2` use pure integer maths.
+  `bg/grid.hpp` has 8-way A* on an occupancy grid with a fixed tie-break order, no corner cutting,
+  and partial paths to the closest reachable cell, plus line of sight, path smoothing and
+  nearest-open-cell search. `bg::SpatialGrid<S>` answers "who is near here" queries in id order.
 - SDL2 2.30.9 and doctest are downloaded at configure time. SDL stays private to `bg_platform_sdl`.
   The window paces itself to the display's refresh rate instead of relying on SDL vsync, which
   behaved differently on every Windows backend.
@@ -96,12 +109,14 @@ cpp/build/batchgame replay-server match.server.bgj
 
 Tested with MinGW-w64 GCC 12.2 (everything) and MSVC 19.52 (engine, game and tests).
 
+The next step is porting Andesite Sun, an isometric action RPG written in Unreal Engine 5, onto this engine.
+
 ## Known simplifications
 
 - Each server tick consumes one command per player and repeats the last one when none has arrived.
   Under jitter this can cost a one-step prediction correction. Q3 avoids this by letting each command
   carry its own duration.
 - Bullets are not predicted, so they appear one round trip after firing.
-- Snapshots are full state every tick (≤ 750 bytes), with no delta compression or interest management.
+- The shooter sends a snapshot every tick and has no interest management (the engine supports both).
 - There's no lag compensation, authentication or encryption. A peer is identified by its UDP endpoint.
 - Time has millisecond resolution.

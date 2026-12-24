@@ -13,6 +13,11 @@ set(files
   engine/include/bg/sim.hpp
   engine/include/bg/vec2.hpp
   engine/include/bg/vec3.hpp
+  engine/include/bg/delta.hpp
+  engine/include/bg/reliable.hpp
+  engine/include/bg/grid.hpp
+  engine/include/bg/spatial.hpp
+  engine/src/grid.cpp
   engine/src/ledger.cpp
   engine/src/net.cpp
   shooter/include/shooter/bot.hpp

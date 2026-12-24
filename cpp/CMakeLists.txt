@@ -19,7 +19,7 @@ function(batchgame_warnings target)
 endfunction()
 
 # ---- engine: ledger, journal, generic client/server, interfaces (no OS, no SDL) -----------
-add_library(bg_engine engine/src/ledger.cpp engine/src/net.cpp engine/src/gfx.cpp)
+add_library(bg_engine engine/src/ledger.cpp engine/src/net.cpp engine/src/gfx.cpp engine/src/grid.cpp)
 target_include_directories(bg_engine PUBLIC engine/include)
 batchgame_warnings(bg_engine)
 
@@ -76,7 +76,7 @@ if(BATCHGAME_BUILD_TESTS)
   target_include_directories(doctest_header SYSTEM INTERFACE ${doctest_SOURCE_DIR})
   add_library(doctest::doctest ALIAS doctest_header)
 
-  add_executable(bg_tests tests/test_main.cpp tests/test_fixed.cpp tests/test_ledger.cpp tests/test_gameplay.cpp tests/test_cross.cpp tests/test_3d.cpp)
+  add_executable(bg_tests tests/test_main.cpp tests/test_fixed.cpp tests/test_ledger.cpp tests/test_gameplay.cpp tests/test_cross.cpp tests/test_3d.cpp tests/test_net.cpp tests/test_world.cpp)
   target_link_libraries(bg_tests PRIVATE bg_shooter doctest::doctest)
   if(MINGW)
     target_link_options(bg_tests PRIVATE -static)

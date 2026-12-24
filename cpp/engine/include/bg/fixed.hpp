@@ -152,8 +152,57 @@ struct ScalarOps<float> {
     static constexpr float fromQuarter(uint16_t q) { return static_cast<float>(q) * 0.25f; }
 
     static uint32_t bits(float v) { return std::bit_cast<uint32_t>(v); }
+    static int floorToInt(float v) { return static_cast<int>(std::floor(v)); }
+    static constexpr float pi() { return 3.14159265358979f; }
+    static float sin(float radians) { return std::sin(radians); }
+    static float cos(float radians) { return std::cos(radians); }
+    static float atan2(float y, float x) { return std::atan2(y, x); }
     static constexpr float toFloat(float v) { return v; }
 };
+
+namespace detail {
+// Trigonometry in Q28 (radians * 2^28) with int64 arithmetic only: deterministic everywhere.
+inline constexpr int64_t Q28 = int64_t{1} << 28;
+inline constexpr int64_t PiQ28 = 843314857;
+inline constexpr int64_t TwoPiQ28 = 1686629713;
+inline constexpr int64_t HalfPiQ28 = 421657428;
+
+/// sin(x) for any x: reduce to [-pi, pi], fold to [-pi/2, pi/2], then a 9th-order Taylor
+/// series in Horner form (truncation error < 4e-6 at the ends of the range).
+constexpr int64_t sinQ28(int64_t x) {
+    x %= TwoPiQ28;
+    if (x > PiQ28) x -= TwoPiQ28;
+    if (x < -PiQ28) x += TwoPiQ28;
+    if (x > HalfPiQ28) x = PiQ28 - x;
+    if (x < -HalfPiQ28) x = -PiQ28 - x;
+    const int64_t x2 = (x * x) >> 28;
+    int64_t t = Q28 - x2 / 72;
+    t = Q28 - ((x2 * t) >> 28) / 42;
+    t = Q28 - ((x2 * t) >> 28) / 20;
+    t = Q28 - ((x2 * t) >> 28) / 6;
+    return (x * t) >> 28;
+}
+
+/// atan(t) for t in [0, 1] (Abramowitz & Stegun 4.4.49, error < 1e-5 rad).
+constexpr int64_t atanUnitQ28(int64_t t) {
+    const int64_t t2 = (t * t) >> 28;
+    int64_t p = 5592880;
+    p = -22852716 + ((t2 * p) >> 28);
+    p = 48356231 + ((t2 * p) >> 28);
+    p = -88664097 + ((t2 * p) >> 28);
+    p = 268399486 + ((t2 * p) >> 28);
+    return (t * p) >> 28;
+}
+
+/// atan2(y, x) in Q28 for any raw inputs of the same scale; atan2(0, 0) is 0.
+constexpr int64_t atan2Q28(int64_t y, int64_t x) {
+    if (x == 0 && y == 0) return 0;
+    const int64_t ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    int64_t a = ay <= ax ? atanUnitQ28((ay << 28) / ax) : HalfPiQ28 - atanUnitQ28((ax << 28) / ay);
+    if (x < 0) a = PiQ28 - a;
+    return y < 0 ? -a : a;
+}
+} // namespace detail
 
 template <int F>
 struct ScalarOps<Fixed<F>> {
@@ -196,8 +245,23 @@ struct ScalarOps<Fixed<F>> {
 
     static constexpr uint32_t bits(S v) { return static_cast<uint32_t>(v.raw); }
 
+    /// Largest integer <= v.
+    static constexpr int floorToInt(S v) { return v.raw >> F; }
+
+    // Angles are radians in S.
+    static constexpr S pi() { return S::fromRaw(static_cast<int32_t>(detail::PiQ28 >> (28 - F))); }
+    static constexpr S sin(S radians) { return fromQ28(detail::sinQ28(int64_t{radians.raw} << (28 - F))); }
+    static constexpr S cos(S radians) { return fromQ28(detail::sinQ28((int64_t{radians.raw} << (28 - F)) + detail::HalfPiQ28)); }
+    static constexpr S atan2(S y, S x) { return fromQ28(detail::atan2Q28(y.raw, x.raw)); }
+
     /// Presentation only (rendering, interpolation). Never feed the result back into the simulation.
     static constexpr float toFloat(S v) { return static_cast<float>(v.raw) / static_cast<float>(S::one); }
+
+private:
+    static constexpr S fromQ28(int64_t q) {
+        constexpr int shift = 28 - F;
+        return S::fromRaw(static_cast<int32_t>((q + (int64_t{1} << (shift - 1))) >> shift)); // rounded
+    }
 };
 
 template <class S>

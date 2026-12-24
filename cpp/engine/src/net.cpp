@@ -1,5 +1,7 @@
 #include "bg/net.hpp"
 
+#include <algorithm>
+
 namespace bg {
 
 class LoopbackNetwork::Endpoint : public ITransport {
@@ -7,7 +9,13 @@ public:
     explicit Endpoint(LoopbackNetwork& net) : net_(net) {}
 
     void deliver(int fromPeer, std::span<const uint8_t> data) {
-        inbox_.push_back({net_.clock_.nowMs() + net_.latencyMs_, fromPeer, std::vector<uint8_t>(data.begin(), data.end())});
+        for (const uint32_t delay : net_.plan()) {
+            InFlight message{net_.clock_.nowMs() + delay, fromPeer, std::vector<uint8_t>(data.begin(), data.end())};
+            // Keep the inbox ordered by delivery time (stable for equal times).
+            auto at = std::upper_bound(inbox_.begin(), inbox_.end(), message.deliverAt,
+                                       [](uint32_t t, const InFlight& m) { return t < m.deliverAt; });
+            inbox_.insert(at, std::move(message));
+        }
     }
 
     void poll(FrameEventBuffer& frame, uint32_t now) override {
@@ -52,8 +60,26 @@ void LoopbackNetwork::ServerEndpoint::send(int peer, std::span<const uint8_t> da
         net_.clients_[static_cast<size_t>(peer) - 1]->deliver(0, data);
 }
 
-LoopbackNetwork::LoopbackNetwork(IClock& clock, uint32_t latencyMs)
-    : clock_(clock), latencyMs_(latencyMs), server_(std::make_unique<ServerEndpoint>(*this)) {}
+LoopbackNetwork::LoopbackNetwork(IClock& clock, uint32_t latencyMs) : LoopbackNetwork(clock, NetworkConditions{latencyMs}) {}
+
+LoopbackNetwork::LoopbackNetwork(IClock& clock, const NetworkConditions& conditions)
+    : clock_(clock), conditions_(conditions), rng_(conditions.seed == 0 ? 1u : conditions.seed),
+      server_(std::make_unique<ServerEndpoint>(*this)) {}
+
+std::vector<uint32_t> LoopbackNetwork::plan() {
+    auto next = [this] {
+        rng_ ^= rng_ << 13;
+        rng_ ^= rng_ >> 17;
+        rng_ ^= rng_ << 5;
+        return rng_;
+    };
+    auto delay = [&] { return conditions_.latencyMs + (conditions_.jitterMs > 0 ? next() % (conditions_.jitterMs + 1) : 0u); };
+    std::vector<uint32_t> delays;
+    if (conditions_.lossPercent > 0 && static_cast<int>(next() % 100) < conditions_.lossPercent) return delays;
+    delays.push_back(delay());
+    if (conditions_.duplicatePercent > 0 && static_cast<int>(next() % 100) < conditions_.duplicatePercent) delays.push_back(delay());
+    return delays;
+}
 
 LoopbackNetwork::~LoopbackNetwork() = default;
 
