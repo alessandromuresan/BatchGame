@@ -1,7 +1,9 @@
 #pragma once
 // A whole Andesite session in one process: server and clients over the loopback network, a
 // manual clock, scripted pointer input in region-local world units (DirectPicker).
+#include <cmath>
 #include <functional>
+#include <type_traits>
 #include <memory>
 #include <ostream>
 #include <vector>
@@ -23,6 +25,16 @@ namespace atest {
 inline const andesite::GameData& gameData() {
     static const andesite::GameData data = andesite::GameData::load(ANDESITE_DATA_DIR);
     return data;
+}
+
+template <class E>
+andesite::Point toPoint(const E& entity) {
+    using S = std::remove_cvref_t<decltype(entity.position.x)>;
+    return andesite::Motion<S>::toPoint(entity.position);
+}
+inline double distance(andesite::Point a, andesite::Point b) {
+    const double dx = a.x - b.x, dy = a.y - b.y;
+    return std::sqrt(dx * dx + dy * dy);
 }
 
 class ManualClock final : public bg::IClock {
@@ -48,6 +60,19 @@ public:
     }
     void pointAt(andesite::Point p) {
         pending_.push_back([p](auto& f, uint32_t t) { bg::pushPointer(f, t, p.x, p.y); });
+    }
+    void holdRight(andesite::Point p) {
+        pending_.push_back([p](auto& f, uint32_t t) {
+            bg::pushPointer(f, t, p.x, p.y);
+            bg::pushKey(f, t, bg::Key::MouseRight, true);
+        });
+    }
+    void releaseRight() {
+        pending_.push_back([](auto& f, uint32_t t) { bg::pushKey(f, t, bg::Key::MouseRight, false); });
+    }
+    void press(bg::Key key) {
+        pending_.push_back([key](auto& f, uint32_t t) { bg::pushKey(f, t, key, true); });
+        pending_.push_back([key](auto& f, uint32_t t) { bg::pushKey(f, t, key, false); });
     }
     void release() {
         pending_.push_back([](auto& f, uint32_t t) { bg::pushKey(f, t, bg::Key::MouseLeft, false); });

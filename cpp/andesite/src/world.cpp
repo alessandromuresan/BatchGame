@@ -33,35 +33,62 @@ bool Region::solidAt(Point p) const {
     return !layout.grid.isOpen(p.x / cs, p.y / cs);
 }
 
-bool Region::circleFree(Point p, int radius) const {
-    if (ring) {
-        if (distSq(p, ringCenter) > int64_t{ringRadius - radius} * (ringRadius - radius)) return false;
-    } else {
-        const int cs = layout.cellSize;
-        const int x0 = (p.x - radius) / cs, x1 = (p.x + radius) / cs;
-        const int y0 = (p.y - radius) / cs, y1 = (p.y + radius) / cs;
-        if (p.x - radius < 0 || p.y - radius < 0) return false;
-        for (int y = y0; y <= y1; y++) {
-            for (int x = x0; x <= x1; x++) {
-                if (layout.grid.isOpen(x, y)) continue;
-                // Distance from p to the cell's box.
-                const int cx = std::clamp(p.x, x * cs, (x + 1) * cs);
-                const int cy = std::clamp(p.y, y * cs, (y + 1) * cs);
-                if (distSq(p, {cx, cy}) < int64_t{radius} * radius) return false;
-            }
+bool Region::terrainFree(Point p, int radius) const {
+    if (ring) return distSq(p, ringCenter) <= int64_t{ringRadius - radius} * (ringRadius - radius);
+    if (p.x - radius < 0 || p.y - radius < 0 || p.x + radius >= width || p.y + radius >= height) return false;
+    const int cs = layout.cellSize;
+    const int x0 = (p.x - radius) / cs, x1 = (p.x + radius) / cs;
+    const int y0 = (p.y - radius) / cs, y1 = (p.y + radius) / cs;
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
+            if (layout.grid.isOpen(x, y)) continue;
+            // Distance from p to the cell's box.
+            const int cx = std::clamp(p.x, x * cs, (x + 1) * cs);
+            const int cy = std::clamp(p.y, y * cs, (y + 1) * cs);
+            if (distSq(p, {cx, cy}) < int64_t{radius} * radius) return false;
         }
     }
-    for (const Circle& b : blockers) {
+    return true;
+}
+
+bool Region::circleFree(Point p, int radius) const {
+    if (!terrainFree(p, radius)) return false;
+    bool free = true;
+    forBlockersNear(p, radius + maxBlockerRadius, [&](const Circle& b) {
         const int64_t r = b.radius + radius;
-        if (distSq(p, b.center) < r * r) return false;
+        if (distSq(p, b.center) < r * r) free = false;
+    });
+    return free;
+}
+
+bool Region::segmentClear(Point a, Point b, int radius) const {
+    const int64_t dx = b.x - a.x, dy = b.y - a.y;
+    const int64_t length = isqrt(dx * dx + dy * dy);
+    const int64_t step = std::max(25, radius / 2);
+    const int64_t steps = std::max<int64_t>(1, (length + step - 1) / step);
+    for (int64_t i = 0; i <= steps; i++) {
+        const Point p{static_cast<int>(a.x + dx * i / steps), static_cast<int>(a.y + dy * i / steps)};
+        if (!circleFree(p, radius)) return false;
     }
     return true;
+}
+
+int Region::clearDistance(Point from, int dirX1024, int dirY1024, int radius, int maxDistance) const {
+    const int step = std::max(25, radius / 2);
+    int last = 0;
+    for (int d = step; d <= maxDistance; d += step) {
+        const Point p{from.x + dirX1024 * d / 1024, from.y + dirY1024 * d / 1024};
+        if (!circleFree(p, radius)) return last;
+        last = d;
+    }
+    return maxDistance;
 }
 
 World::World(const GameData& data, uint32_t seed) : data_(data), seed_(seed) {
     createLayout();
     for (Region& r : regions_) {
         buildCollision(r);
+        r.indexBlockers();
         buildNav(r);
     }
     createPortals();
@@ -137,6 +164,21 @@ void World::buildCollision(Region& r) {
     for (const Prop& p : r.layout.props)
         if (propBlocks(p.kind)) r.blockers.push_back({p.position, propRadius(p)});
     for (const Point t : r.layout.torches) r.blockers.push_back({t, 10});
+}
+
+void Region::indexBlockers() {
+    Region& r = *this;
+    r.maxBlockerRadius = 0;
+    r.bucketColumns = std::max(1, (r.width + Region::BucketSize - 1) / Region::BucketSize);
+    r.bucketRows = std::max(1, (r.height + Region::BucketSize - 1) / Region::BucketSize);
+    r.blockerBuckets.assign(static_cast<size_t>(r.bucketColumns * r.bucketRows), {});
+    for (size_t i = 0; i < r.blockers.size(); i++) {
+        const Circle& b = r.blockers[i];
+        r.maxBlockerRadius = std::max(r.maxBlockerRadius, b.radius);
+        const int c = std::clamp(b.center.x / Region::BucketSize, 0, r.bucketColumns - 1);
+        const int row = std::clamp(b.center.y / Region::BucketSize, 0, r.bucketRows - 1);
+        r.blockerBuckets[static_cast<size_t>(row * r.bucketColumns + c)].push_back(static_cast<int>(i));
+    }
 }
 
 void World::buildNav(Region& r) {

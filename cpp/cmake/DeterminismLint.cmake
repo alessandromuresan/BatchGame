@@ -36,6 +36,7 @@ set(files
   andesite/include/andesite/motion.hpp
   andesite/include/andesite/random.hpp
   andesite/include/andesite/simulation.hpp
+  andesite/include/andesite/combat.hpp
   andesite/include/andesite/snapshot.hpp
   andesite/include/andesite/wire.hpp
   andesite/include/andesite/world.hpp

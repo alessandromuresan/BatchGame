@@ -40,6 +40,11 @@ public:
     int latestServerTick() const { return latestTick_; }
     /// When the local hero last arrived in a new region (presentation: fade in, sound).
     uint32_t lastTravelAt() const { return lastTravelAt_; }
+    /// The last boss kill banner (character index, or -1) and when it arrived.
+    int bossSlain() const { return bossSlain_; }
+    uint32_t bossSlainAt() const { return bossSlainAt_; }
+    uint32_t diedAt() const { return diedAt_; }
+    uint32_t nowMs() const { return nowMs_; }
 
     void onConnected(int playerId) override { localPlayerId_ = playerId; }
 
@@ -55,6 +60,15 @@ public:
         }
         case ServerMessage::Traveled:
             lastTravelAt_ = nowMs_;
+            break;
+        case ServerMessage::BossSlain:
+            if (message.size() >= 2) {
+                bossSlain_ = message[1];
+                bossSlainAt_ = nowMs_;
+            }
+            break;
+        case ServerMessage::HeroDied:
+            diedAt_ = nowMs_;
             break;
         }
     }
@@ -81,12 +95,17 @@ public:
         hasPrediction_ = me.connected;
         if (!hasPrediction_) return;
         local_.connected = true;
+        local_.alive = !me.dead;
+        local_.push = {M::fromSixteenths(me.pushX), M::fromSixteenths(me.pushY)};
         local_.region = me.region;
         local_.travelSeq = me.travelSeq;
         local_.position = {M::fromSixteenths(me.x), M::fromSixteenths(me.y)};
         local_.facing = me.facing;
         for (const auto& pending : unacked) stepHero(*world_, local_, pending.command, heroSpeed_);
     }
+
+    /// The clock, for presentation timing between snapshots.
+    void setNow(uint32_t nowMs) { nowMs_ = nowMs; }
 
     void predict(int, const HeroCommand& command) override {
         if (hasPrediction_ && world_) stepHero(*world_, local_, command, heroSpeed_);
@@ -107,6 +126,9 @@ private:
     int latestTick_ = 0;
     uint32_t nowMs_ = 0;
     uint32_t lastTravelAt_ = 0;
+    int bossSlain_ = -1;
+    uint32_t bossSlainAt_ = 0;
+    uint32_t diedAt_ = 0;
 
     HeroMotion<S> local_{};
     bool hasPrediction_ = false;

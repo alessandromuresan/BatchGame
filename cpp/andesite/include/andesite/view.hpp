@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 #include "andesite/client_game.hpp"
@@ -266,6 +267,32 @@ inline bg::Color heroColor(int look) {
     return colors[look & 3];
 }
 
+/// Placeholder body colour of an enemy archetype (until the skeletal meshes, step 4): the
+/// ranged ones take their projectile colour, the rest a muted tint picked from the id.
+inline bg::Color enemyColor(const CharacterStats& c) {
+    if (c.behavior == "Boss") return {150, 60, 40, 255};
+    if (c.projectileColor.a.num > 0 || c.projectileColor.r.num > 0) {
+        const bg::Color p = toDisplay(c.projectileColor, 0.08f);
+        return {static_cast<uint8_t>(60 + p.r / 2), static_cast<uint8_t>(60 + p.g / 2), static_cast<uint8_t>(60 + p.b / 2), 255};
+    }
+    uint32_t h = 2166136261u;
+    for (char ch : c.id) h = (h ^ static_cast<uint8_t>(ch)) * 16777619u;
+    static const bg::Color palette[] = {{120, 125, 100, 255}, {130, 110, 95, 255}, {95, 110, 120, 255}, {125, 120, 130, 255}, {140, 120, 90, 255}};
+    return palette[h % 5];
+}
+
+/// The colour a projectile of an ability glows in (the caster's ProjectileColor wins).
+inline bg::Color projectileColor(const GameData& data, int ability, int character) {
+    const auto& chars = data.characters();
+    if (character >= 0 && character < static_cast<int>(chars.size())) {
+        const Color& c = chars[static_cast<size_t>(character)].projectileColor;
+        if (c.r.num > 0 || c.g.num > 0 || c.b.num > 0) return toDisplay(c, 0.05f);
+    }
+    const auto& abilities = data.abilities();
+    if (ability >= 0 && ability < static_cast<int>(abilities.size())) return toDisplay(abilities[static_cast<size_t>(ability)].projectileColor, 0.05f);
+    return {255, 160, 80, 255};
+}
+
 } // namespace view
 
 template <bg::SimScalar S>
@@ -277,6 +304,29 @@ public:
 
     /// The controller's walking destination, for the marker (optional).
     void setController(const HeroController<S>* controller) { controller_ = controller; }
+
+    /// The living enemy drawn under a pixel: its capsule's screen rectangle, nearest first.
+    std::optional<uint16_t> enemyAt(int px, int py) const override {
+        if (!hasCamera_) return std::nullopt;
+        std::optional<uint16_t> best;
+        float bestDepth = 0;
+        for (const DrawnEnemy& e : drawn_) {
+            const auto foot = camera_.worldToScreen({e.x, 0, e.y}, width_, height_);
+            const auto head = camera_.worldToScreen({e.x, e.height, e.y}, width_, height_);
+            const auto side = camera_.worldToScreen({e.x + e.radius, e.height * 0.5f, e.y - e.radius}, width_, height_);
+            const auto mid = camera_.worldToScreen({e.x, e.height * 0.5f, e.y}, width_, height_);
+            if (!foot || !head || !side || !mid) continue;
+            const float halfWidth = std::max(std::hypot(side->x - mid->x, side->y - mid->y), 12.0f);
+            const float x = static_cast<float>(px), y = static_cast<float>(py);
+            if (x < mid->x - halfWidth || x > mid->x + halfWidth || y < head->y - 6 || y > foot->y + 6) continue;
+            const float depth = foot->y; // lower on screen = nearer the camera
+            if (!best || depth > bestDepth) {
+                best = e.id;
+                bestDepth = depth;
+            }
+        }
+        return best;
+    }
 
     std::optional<Point> groundAt(int px, int py) const override {
         if (!hasCamera_) return std::nullopt;
@@ -350,7 +400,21 @@ public:
         // Heroes in this region: the local one predicted, the others between the last two snapshots.
         const Snapshot* previous = game_.previous();
         const float intervalMs = 1000.0f * Config::SnapshotIntervalTicks / Config::TicksPerSecond;
-        const float alpha = std::clamp(static_cast<float>(nowMs - game_.latestReceivedAt()) / intervalMs, 0.0f, 1.0f);
+        const float sinceSnapshot = static_cast<float>(nowMs - game_.latestReceivedAt());
+        const float alpha = std::clamp(sinceSnapshot / intervalMs, 0.0f, 1.0f);
+
+        for (const SnapshotPortal& p : latest->townPortals) {
+            if (p.region != regionIndex) continue;
+            std::vector<DrawItem> gate;
+            Portal portal;
+            portal.position = {p.x, p.y};
+            portal.color = rgb(10, 40, 120);
+            addPortal(gate, portal);
+            for (const DrawItem& item : gate) r.drawMesh(mesh(item.shape), item.matrix, item.color, item.emissive);
+        }
+        drawEnemies(r, *latest, previous, alpha, nowMs);
+        drawProjectiles(r, *latest, sinceSnapshot);
+        drawEffects(r, *latest, sinceSnapshot, nowMs);
         for (int id = 0; id < Config::MaxPlayers; id++) {
             const SnapshotHero& h = latest->heroes[static_cast<size_t>(id)];
             if (!h.connected) continue;
@@ -371,8 +435,13 @@ public:
                     }
                 }
             }
-            drawHero(r, x, y, facing, heroColor(h.look));
+            bg::Color color = heroColor(h.look);
+            if (h.dead) color = color.scale(0.35f);
+            else if (flash(1000 + id, h.action, h.actionSeq, nowMs, Action::Hit)) color = {255, 120, 110, 255};
+            drawHero(r, x, y, facing, color, h.dead);
         }
+
+        drawHud(r, *latest, nowMs);
 
         // Fade in after travelling.
         const uint32_t sinceTravel = nowMs - game_.lastTravelAt();
@@ -400,9 +469,186 @@ private:
         }
     }
 
-    /// Placeholder capsule (the original's fallback when no skeletal mesh): body, head, facing nub.
-    void drawHero(bg::IRenderer& r, float x, float y, float facing, bg::Color color) {
+    struct DrawnEnemy {
+        uint16_t id;
+        float x, y, radius, height;
+    };
+
+    /// Whether an action (by its seq) started within the last 120 ms and is `kind`.
+    bool flash(int key, Action action, uint8_t seq, uint32_t nowMs, Action kind) {
+        auto& seen = actionSeen_[key];
+        if (seen.seq != seq) {
+            seen.seq = seq;
+            seen.at = nowMs;
+            seen.action = action;
+        }
+        return seen.action == kind && nowMs - seen.at < 120;
+    }
+
+    void drawEnemies(bg::IRenderer& r, const Snapshot& latest, const Snapshot* previous, float alpha, uint32_t nowMs) {
         using view::Mat4;
+        drawn_.clear();
+        const auto& chars = game_.data().characters();
+        const uint16_t hovered = controller_ != nullptr ? controller_->hoveredEnemy() : 0;
+        for (const SnapshotEnemy& e : latest.enemies) {
+            float x = static_cast<float>(e.x) / 16, y = static_cast<float>(e.y) / 16;
+            if (previous != nullptr) {
+                for (const SnapshotEnemy& p : previous->enemies)
+                    if (p.id == e.id) {
+                        x = static_cast<float>(p.x) / 16 + (x - static_cast<float>(p.x) / 16) * alpha;
+                        y = static_cast<float>(p.y) / 16 + (y - static_cast<float>(p.y) / 16) * alpha;
+                        break;
+                    }
+            }
+            const CharacterStats& c = chars[e.character];
+            const float radius = static_cast<float>(c.radius());
+            const float height = static_cast<float>(c.halfHeight()) * 2 - 30;
+            const float facing = static_cast<float>(e.facing) * 2 * view::Pi / 65536.0f;
+            bg::Color color = view::enemyColor(c);
+            if (e.dead) {
+                // Corpse: the capsule lying on the floor.
+                const float fx = std::cos(facing), fy = std::sin(facing);
+                r.drawMesh(cylinder_, Mat4::translation({x - fx * height * 0.5f, radius * 0.6f, y - fy * height * 0.5f}) * Mat4::rotationY(-facing) *
+                                          Mat4::rotationZ(-view::Pi / 2) * Mat4::scaling({radius * 0.6f, height, radius * 0.6f}),
+                           color.scale(0.35f), 0.05f);
+                continue;
+            }
+            drawn_.push_back({e.id, x, y, radius, height});
+            if (flash(e.id, e.action, e.actionSeq, nowMs, Action::Hit)) color = {255, 235, 220, 255};
+            if (e.id == hovered) color = color.scale(1.35f);
+            const bool windup = e.action == Action::ChargeWindup || e.action == Action::Summon;
+            if (e.boss && windup) color = {static_cast<uint8_t>(std::min(255, color.r + 80)), color.g, color.b, 255};
+            drawCapsule(r, x, y, facing, radius, height, color, e.boss ? 0.25f : 0.1f);
+        }
+    }
+
+    void drawProjectiles(bg::IRenderer& r, const Snapshot& latest, float sinceSnapshotMs) {
+        using view::Mat4;
+        const auto& abilities = game_.data().abilities();
+        for (const SnapshotProjectile& p : latest.projectiles) {
+            const float speed = p.ability < abilities.size() ? view::toFloat(abilities[p.ability].projectileSpeed) : 1500.0f;
+            // Extrapolated along its flight: bolts fly straight, so this is exact until they hit.
+            const float t = std::min(sinceSnapshotMs, 100.0f) / 1000.0f;
+            const float x = static_cast<float>(p.x) / 16 + static_cast<float>(p.dirX) / 1024 * speed * t;
+            const float y = static_cast<float>(p.y) / 16 + static_cast<float>(p.dirY) / 1024 * speed * t;
+            const bg::Color color = view::projectileColor(game_.data(), p.ability, p.character);
+            r.drawMesh(sphere_, Mat4::translation({x, 90, y}) * Mat4::scaling({22, 22, 22}), color, 1.0f);
+            r.drawMesh(sphere_, Mat4::translation({x, 1, y}) * Mat4::scaling({26, 2, 26}), color.scale(0.4f), 1.0f);
+        }
+    }
+
+    void drawEffects(bg::IRenderer& r, const Snapshot& latest, float sinceSnapshotMs, uint32_t nowMs) {
+        using view::Mat4;
+        const auto& abilities = game_.data().abilities();
+        const float elapsedTicks = sinceSnapshotMs * Config::TicksPerSecond / 1000.0f;
+        for (const SnapshotEffect& e : latest.effects) {
+            const float x = static_cast<float>(e.x) / 16, y = static_cast<float>(e.y) / 16;
+            const float age = std::clamp((static_cast<float>(e.ageTicks) + elapsedTicks) / std::max<float>(1, e.lifeTicks), 0.0f, 1.0f);
+            bg::Color color = e.ability < abilities.size() ? view::toDisplay(abilities[e.ability].projectileColor, 0.05f) : bg::Color{255, 160, 80, 255};
+            switch (e.kind) {
+            case EffectKind::Burst: {
+                // An expanding, fading ring on the floor.
+                const float radius = static_cast<float>(e.radius) * (0.25f + 0.75f * age);
+                const bg::Color c = color.scale(1.0f - age * 0.8f);
+                r.drawMesh(cylinder_, Mat4::translation({x, 2, y}) * Mat4::scaling({radius, 6, radius}), c.scale(0.5f), 1.0f);
+                r.drawMesh(cylinder_, Mat4::translation({x, 3, y}) * Mat4::scaling({radius * 0.92f, 7, radius * 0.92f}), c.scale(0.25f), 1.0f);
+                break;
+            }
+            case EffectKind::Impact: {
+                const float radius = static_cast<float>(e.radius) * (0.6f + age);
+                r.drawMesh(sphere_, Mat4::translation({x, 90, y}) * Mat4::scaling({radius, radius, radius}), color.scale(1.0f - age * 0.7f), 1.0f);
+                break;
+            }
+            case EffectKind::Telegraph: {
+                // The charge lane on the floor, pulsing faster as the charge comes.
+                const float dx = static_cast<float>(e.dirX) / 1024, dy = static_cast<float>(e.dirY) / 1024;
+                const float length = static_cast<float>(e.length), width = static_cast<float>(e.radius);
+                const float angle = std::atan2(dy, dx);
+                const float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(nowMs) / (90.0f - 60.0f * age));
+                r.drawMesh(cube_, Mat4::translation({x + dx * length * 0.5f, 2, y + dy * length * 0.5f}) * Mat4::rotationY(-angle) *
+                                      Mat4::scaling({length, 3, width}),
+                           bg::Color{static_cast<uint8_t>(120 + 100 * pulse), 30, 20, 255}, 1.0f);
+                break;
+            }
+            }
+        }
+    }
+
+    /// Placeholder HUD until the UI toolkit (step 5): life and mana bars, the skill slots with
+    /// their cooldowns, enemy and boss life, the death and victory tints.
+    void drawHud(bg::IRenderer& r, const Snapshot& latest, uint32_t nowMs) {
+        const float w = static_cast<float>(r.width()), h = static_cast<float>(r.height());
+        const int me = game_.localPlayerId();
+        if (me < 0) return;
+        const SnapshotHero& hero = latest.heroes[static_cast<size_t>(me)];
+        auto bar = [&](float x, float y, float width, float height, float fraction, bg::Color color) {
+            r.fillRect(x - 2, y - 2, width + 4, height + 4, {10, 9, 8, 230});
+            r.fillRect(x, y, width, height, {40, 36, 32, 255});
+            r.fillRect(x, y, width * std::clamp(fraction, 0.0f, 1.0f), height, color);
+        };
+        const float barWidth = std::min(260.0f, w * 0.25f);
+        bar(24, h - 40, barWidth, 16, hero.maxHealth > 0 ? static_cast<float>(hero.health) / hero.maxHealth : 0, {170, 30, 25, 255});
+        bar(w - 24 - barWidth, h - 40, barWidth, 16, hero.maxMana > 0 ? static_cast<float>(hero.mana) / hero.maxMana : 0, {40, 70, 190, 255});
+
+        // Skill slots: primary, then the three skills; the selected one framed.
+        const float slot = 44, gap = 8, total = MaxHeroSlots * slot + (MaxHeroSlots - 1) * gap;
+        const float x0 = (w - total) / 2, y0 = h - slot - 24;
+        const int selected = controller_ != nullptr ? controller_->selectedSkill() + 1 : -1;
+        for (int i = 0; i < MaxHeroSlots; i++) {
+            const float x = x0 + static_cast<float>(i) * (slot + gap);
+            const bool learned = i == 0 || latest.self.skillRanks[static_cast<size_t>(i - 1)] > 0;
+            const AbilityStats* a = nullptr;
+            if (i == 0) a = game_.data().findAbility("BasicAttack");
+            else if (static_cast<size_t>(i - 1) < game_.data().progression().skills.size())
+                a = game_.data().findAbility(game_.data().progression().skills[static_cast<size_t>(i - 1)].ability);
+            const bg::Color icon = a != nullptr ? view::toDisplay(a->iconColor, 1.0f) : bg::Color{60, 60, 60, 255};
+            r.fillRect(x - 3, y0 - 3, slot + 6, slot + 6, i == selected ? bg::Color{220, 190, 120, 255} : bg::Color{12, 11, 10, 230});
+            r.fillRect(x, y0, slot, slot, learned ? icon : icon.scale(0.25f));
+            const uint16_t left = latest.self.cooldownTicks[static_cast<size_t>(i)], full = latest.self.cooldownTotal[static_cast<size_t>(i)];
+            if (left > 0 && full > 0) {
+                const float f = static_cast<float>(left) / full;
+                r.fillRect(x, y0, slot, slot * f, {0, 0, 0, 170});
+            }
+        }
+
+        // The hovered (or attacked) enemy's life on top; the boss's whenever it is around.
+        const SnapshotEnemy* shown = nullptr;
+        const uint16_t hovered = controller_ != nullptr ? (controller_->hoveredEnemy() != 0 ? controller_->hoveredEnemy() : controller_->attackTarget()) : 0;
+        for (const SnapshotEnemy& e : latest.enemies)
+            if (!e.dead && (e.id == hovered || (shown == nullptr && e.boss))) shown = &e;
+        if (shown != nullptr && shown->maxHealth > 0)
+            bar(w * 0.5f - 160, 18, 320, shown->boss ? 14.0f : 10.0f, static_cast<float>(shown->health) / shown->maxHealth, {150, 25, 20, 255});
+
+        if (hero.dead) r.fillRect(0, 0, w, h, {90, 0, 0, 90});
+        const uint32_t sinceVictory = nowMs - game_.bossSlainAt();
+        if (game_.bossSlain() >= 0 && sinceVictory < 4000) {
+            const float a = sinceVictory < 3000 ? 1.0f : 1.0f - static_cast<float>(sinceVictory - 3000) / 1000.0f;
+            r.fillRect(0, h * 0.3f, w, 6, {220, 180, 90, static_cast<uint8_t>(220 * a)});
+            r.fillRect(0, h * 0.3f + 60, w, 6, {220, 180, 90, static_cast<uint8_t>(220 * a)});
+        }
+    }
+
+    void drawCapsule(bg::IRenderer& r, float x, float y, float facing, float radius, float height, bg::Color color, float emissive) {
+        using view::Mat4;
+        r.drawMesh(sphere_, Mat4::translation({x, 1, y}) * Mat4::scaling({radius * 1.05f, 2, radius * 1.05f}), {0, 0, 0, 255}, 1.0f);
+        r.drawMesh(cylinder_, Mat4::translation({x, 0, y}) * Mat4::scaling({radius, height * 0.83f, radius}), color, emissive);
+        r.drawMesh(sphere_, Mat4::translation({x, height * 0.83f + radius * 0.5f, y}) * Mat4::scaling({radius * 0.65f, radius * 0.65f, radius * 0.65f}),
+                   color.scale(1.1f), emissive);
+        const float fx = std::cos(facing), fy = std::sin(facing);
+        r.drawMesh(cube_, Mat4::translation({x + fx * radius, height * 0.62f, y + fy * radius}) * Mat4::rotationY(-facing) * Mat4::scaling({radius * 0.6f, 14, 14}),
+                   color.scale(1.4f), 0.4f);
+    }
+
+    /// Placeholder capsule (the original's fallback when no skeletal mesh): body, head, facing nub.
+    void drawHero(bg::IRenderer& r, float x, float y, float facing, bg::Color color, bool dead = false) {
+        using view::Mat4;
+        if (dead) {
+            const float fx = std::cos(facing), fy = std::sin(facing);
+            r.drawMesh(cylinder_, Mat4::translation({x - fx * 75, 24, y - fy * 75}) * Mat4::rotationY(-facing) * Mat4::rotationZ(-view::Pi / 2) *
+                                      Mat4::scaling({24, 150, 24}),
+                       color, 0.1f);
+            return;
+        }
         r.drawMesh(sphere_, Mat4::translation({x, 1, y}) * Mat4::scaling({42, 2, 42}), {0, 0, 0, 255}, 1.0f); // shadow
         r.drawMesh(cylinder_, Mat4::translation({x, 0, y}) * Mat4::scaling({40, 150, 40}), color, 0.15f);
         r.drawMesh(sphere_, Mat4::translation({x, 170, y}) * Mat4::scaling({26, 26, 26}), color.scale(1.1f), 0.15f);
@@ -421,6 +667,13 @@ private:
     bg::MeshId cube_ = 0, cylinder_ = 0, sphere_ = 0;
     int sceneRegion_ = -1;
     std::vector<view::DrawItem> scene_;
+    std::vector<DrawnEnemy> drawn_;
+    struct SeenAction {
+        uint8_t seq = 0;
+        uint32_t at = 0;
+        Action action = Action::None;
+    };
+    std::unordered_map<int, SeenAction> actionSeen_;
 };
 
 } // namespace andesite

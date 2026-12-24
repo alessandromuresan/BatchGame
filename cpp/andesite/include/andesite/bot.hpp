@@ -1,6 +1,7 @@
 #pragma once
 // A wandering bot: clicks somewhere walkable near its hero every couple of seconds, and now
-// and then heads for a portal. It produces the same pointer and button events a person
+// and then heads for a portal. Near enemies it fights: holds the button on the nearest one,
+// or right-clicks a firebolt at it. It produces the same pointer and button events a person
 // would, in region-local units (pair it with DirectPicker), so it exercises the whole client.
 #include <cstdint>
 
@@ -18,7 +19,7 @@ public:
 
     void poll(bg::FrameEventBuffer& frame, uint32_t now) override {
         if (releasePending_) {
-            bg::pushKey(frame, now, bg::Key::MouseLeft, false);
+            bg::pushKey(frame, now, releaseKey_, false);
             releasePending_ = false;
             return;
         }
@@ -28,6 +29,22 @@ public:
         nextActionAt_ = now + static_cast<uint32_t>(rng_.range(1200, 3200));
 
         const HeroMotion<S>& hero = game_.localHero();
+        if (const SnapshotEnemy* enemy = nearestEnemy(hero, 900)) {
+            // Fight: a held attack (released on the next action) or a firebolt.
+            const bool bolt = rng_.percent(35);
+            bg::pushPointer(frame, now, enemy->x / 16, enemy->y / 16);
+            bg::pushKey(frame, now, bolt ? bg::Key::MouseRight : bg::Key::MouseLeft, true);
+            releaseKey_ = bolt ? bg::Key::MouseRight : bg::Key::MouseLeft;
+            releasePending_ = bolt;
+            nextActionAt_ = now + static_cast<uint32_t>(bolt ? 350 : rng_.range(700, 1500));
+            if (!bolt) holding_ = true;
+            return;
+        }
+        if (holding_) {
+            bg::pushKey(frame, now, bg::Key::MouseLeft, false);
+            holding_ = false;
+            return;
+        }
         const Region& region = world->region(hero.region);
         const Point at = Motion<S>::toPoint(hero.position);
         Point target = at;
@@ -51,14 +68,34 @@ public:
         }
         bg::pushPointer(frame, now, target.x, target.y);
         bg::pushKey(frame, now, bg::Key::MouseLeft, true);
+        releaseKey_ = bg::Key::MouseLeft;
         releasePending_ = true;
     }
 
 private:
+    const SnapshotEnemy* nearestEnemy(const HeroMotion<S>& hero, int within) const {
+        const Snapshot* s = game_.latest();
+        if (s == nullptr || game_.world()->region(hero.region).isSafeZone()) return nullptr;
+        const Point at = Motion<S>::toPoint(hero.position);
+        const SnapshotEnemy* best = nullptr;
+        int64_t bestD = int64_t{within} * within;
+        for (const SnapshotEnemy& e : s->enemies) {
+            if (e.dead) continue;
+            const int64_t dx = e.x / 16 - at.x, dy = e.y / 16 - at.y;
+            if (dx * dx + dy * dy < bestD) {
+                bestD = dx * dx + dy * dy;
+                best = &e;
+            }
+        }
+        return best;
+    }
+
     const ClientGame<S>& game_;
     Random rng_;
     uint32_t nextActionAt_ = 0;
     bool releasePending_ = false;
+    bool holding_ = false;
+    bg::Key releaseKey_ = bg::Key::MouseLeft;
 };
 
 } // namespace andesite

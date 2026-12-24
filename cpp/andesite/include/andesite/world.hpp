@@ -7,6 +7,7 @@
 // the simulation never needs to add two regions' coordinates, and fixed point keeps its full
 // precision. `Region::origin` is the region's place in the original game's world layout,
 // kept for presentation (the automap) and for cross-checking with the UE version.
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -56,6 +57,32 @@ struct Region {
     bool solidAt(Point p) const;
     /// True if a circle of `radius` at `p` touches no terrain and no blocker.
     bool circleFree(Point p, int radius) const;
+    /// Terrain only (walls, the hub ring), ignoring blockers.
+    bool terrainFree(Point p, int radius) const;
+    /// A circle of `radius` swept from a to b touches nothing (sampled every radius/2, at least 25 uu).
+    bool segmentClear(Point a, Point b, int radius) const;
+    /// How far a circle can travel from `from` along `dir` (unit, in 1/1024) before touching
+    /// anything, up to `maxDistance`.
+    int clearDistance(Point from, int dirX1024, int dirY1024, int radius, int maxDistance) const;
+
+    /// Blockers near a point (bucketed every BucketSize uu), for collision queries.
+    static constexpr int BucketSize = 500;
+    std::vector<std::vector<int>> blockerBuckets;
+    int bucketColumns = 0;
+    int bucketRows = 0;
+    template <class F>
+    void forBlockersNear(Point p, int reach, F&& f) const {
+        if (bucketColumns == 0) return;
+        const int c0 = std::clamp((p.x - reach) / BucketSize, 0, bucketColumns - 1), c1 = std::clamp((p.x + reach) / BucketSize, 0, bucketColumns - 1);
+        const int r0 = std::clamp((p.y - reach) / BucketSize, 0, bucketRows - 1), r1 = std::clamp((p.y + reach) / BucketSize, 0, bucketRows - 1);
+        for (int r = r0; r <= r1; r++)
+            for (int c = c0; c <= c1; c++)
+                for (int i : blockerBuckets[static_cast<size_t>(r * bucketColumns + c)]) f(blockers[static_cast<size_t>(i)]);
+    }
+    /// (Re)builds blockerBuckets from blockers: call after changing them.
+    void indexBlockers();
+    /// Largest blocker radius, so bucket queries can reach far enough.
+    int maxBlockerRadius = 0;
 
     bg::GridPoint navCellOf(Point p) const { return {p.x / NavCell, p.y / NavCell}; }
     Point navCenter(bg::GridPoint c) const { return {c.x * NavCell + NavCell / 2, c.y * NavCell + NavCell / 2}; }

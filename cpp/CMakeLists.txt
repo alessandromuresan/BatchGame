@@ -90,7 +90,8 @@ if(BATCHGAME_BUILD_TESTS)
   add_library(doctest::doctest ALIAS doctest_header)
 
   add_executable(bg_tests tests/test_main.cpp tests/test_fixed.cpp tests/test_ledger.cpp tests/test_gameplay.cpp tests/test_cross.cpp tests/test_3d.cpp tests/test_net.cpp tests/test_world.cpp
-    tests/andesite/test_world.cpp tests/andesite/test_session.cpp)
+    tests/andesite/test_world.cpp tests/andesite/test_session.cpp
+    tests/andesite/test_combat.cpp)
   target_link_libraries(bg_tests PRIVATE bg_shooter bg_andesite doctest::doctest)
   target_compile_definitions(bg_tests PRIVATE ANDESITE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/andesite/data")
   if(MINGW)

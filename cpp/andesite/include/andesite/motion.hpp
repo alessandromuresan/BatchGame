@@ -45,7 +45,8 @@ struct Motion {
         for (int pass = 0; pass < 2; pass++) {
             if (region.ring) pushInsideRing(region, pos, radius);
             else pushOutOfCells(region, pos, radius);
-            for (const Circle& b : region.blockers) pushOutOfCircle(pos, toVec(b.center), b.radius + radius);
+            region.forBlockersNear(toPoint(pos), radius + region.maxBlockerRadius,
+                                   [&](const Circle& b) { pushOutOfCircle(pos, toVec(b.center), b.radius + radius); });
         }
         clampToBounds(region, pos, radius);
     }

@@ -138,13 +138,40 @@ same scalar template as the shooter, so it runs in fixed point and contains no f
   Server and prediction share `stepHero<S>`: they walk the hero, then push it out of walls and
   props, so it slides along them. A travel counter in each command makes moves sent before a
   teleport harmless. Stepping into a portal travels like the original's trigger volumes.
+- **Combat.** `simulation.hpp` and `combat.hpp` replace the original's GAS setup:
+  - attributes (life, mana, mana regen, bonus damage, armor);
+  - the hero's primary attack and the Firebolt, Heal and Nova skills, with mana costs, cooldowns,
+    rank scaling and armor mitigation (`ArmorScale`);
+  - no combat in town.
+
+  Enemies are placed from each level's weighted table in packs, as the original did. Their AI is
+  ported from its AI controllers:
+  - they think every 0.2 s and pick the nearest hero in aggro range;
+  - they keep it within a 1.5x leash;
+  - they attack when in range and in sight, and otherwise chase along A* paths.
+
+  The boss telegraphs and runs its charge down a lane, throwing heroes aside. It also summons
+  minions. Killing it opens a portal home. Regions without heroes sleep after 4 s. Dead heroes
+  respawn in town after 3 s.
+
+  Commands carry ability requests: a sequence number, a slot, and a target point or entity. Each
+  command repeats the latest request, so a lost packet only delays it. The controller ports the
+  original's input:
+  - click an enemy to walk up and attack it; hold to keep attacking;
+  - right click casts the selected skill; F1-F8 select one.
+
+  The snapshot carries the enemies, projectiles and effects in the viewer's region, everyone's
+  life and mana, and the viewer's own cooldowns.
 - **View.** `andesite/view.hpp` rebuilds each region from UE basic shapes, as the original's
   region actor did, and uses the original's camera (1600 uu boom, pitch -55, yaw 45, 45 degree FOV).
+  Characters are placeholder capsules for now, until the skeletal meshes (step 4). Hits flash and
+  corpses lie down. A placeholder HUD shows life and mana bars and skill slots with cooldowns.
 
 ```sh
 cpp/build/andesite host --bots 2                 # click to walk; the portals lead to the levels
 cpp/build/andesite host --record run --seed 7
 cpp/build/andesite replay-server run.server.bgj --seed 7
+cpp/build/andesite host --start-region 6 --autoplay 5   # watch a bot fight in a dungeon
 ```
 
 ## Known simplifications

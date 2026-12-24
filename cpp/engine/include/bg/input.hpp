@@ -15,6 +15,8 @@ enum class Key : int32_t {
     LeftShift, RightShift, LeftControl, RightControl,
     Up, Down, Left, Right,
     MouseLeft, MouseMiddle, MouseRight,
+    // Appended (journals store key codes: never renumber the ones above).
+    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
     Count,
 };
 

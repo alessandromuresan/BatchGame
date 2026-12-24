@@ -4,6 +4,8 @@
 // and turns input into HeroCommands; the server only ever sees directions and requests.
 // Integer/scalar only: pointer pixels become ground points through IGroundPicker, which the
 // view implements (and tests replace with a plain mapping).
+#include <algorithm>
+#include <array>
 #include <optional>
 #include <vector>
 
@@ -19,6 +21,9 @@ class IGroundPicker {
 public:
     virtual ~IGroundPicker() = default;
     virtual std::optional<Point> groundAt(int pixelX, int pixelY) const = 0;
+    /// A living enemy whose body is under the pointer, if the picker can tell (the view casts
+    /// against the drawn capsules). Otherwise the controller looks near the ground point.
+    virtual std::optional<uint16_t> enemyAt(int, int) const { return std::nullopt; }
 };
 
 /// Pointer coordinates are region-local world units (bots and tests).
@@ -33,6 +38,10 @@ struct ControllerTuning {
     static constexpr int CornerRadius = 90;
     static constexpr int MinTargetDistance = 80;
     static constexpr int SmoothingDivisor = 5; // direction lerp 12/s at 60 Hz = 1/5 a tick
+    static constexpr int AbilityRequestTicks = Config::TicksPerSecond * 15 / 100; // 0.15 s
+    static constexpr int ChaseRepathTicks = RepathTicks * 5 / 2;
+    static constexpr int PickSlack = 30; // ground pick: how far outside the body still counts
+    static constexpr int NumHotkeys = 8;
 };
 
 template <bg::SimScalar S>
@@ -45,6 +54,24 @@ public:
     HeroController(const ClientGame<S>& game, const IGroundPicker& picker) : game_(game), picker_(picker) {}
 
     const std::vector<Point>& path() const { return path_; }
+    /// The skill on the right button (0-based index into the hero's skills).
+    int selectedSkill() const { return selectedSkill_; }
+    void selectSkill(int skill) {
+        if (skill >= 0 && skill < MaxHeroSkills) selectedSkill_ = skill;
+    }
+    /// F1..F8 -> skill index, or -1 (D2: one key per skill).
+    int hotkey(int slot) const { return hotkeys_[static_cast<size_t>(slot)]; }
+    void bindHotkey(int slot, int skill) {
+        for (int& h : hotkeys_)
+            if (h == skill) h = -1;
+        hotkeys_[static_cast<size_t>(slot)] = skill;
+    }
+    /// The enemy being attacked (attack-move), or 0.
+    uint16_t attackTarget() const { return attackTarget_; }
+    /// The enemy under the pointer (presentation: highlight, name plate), or 0.
+    uint16_t hoveredEnemy() const { return hovered_; }
+    /// Clicks and keys are ignored while a menu owns the input (set by the UI).
+    void setInputBlocked(bool blocked) { blocked_ = blocked; }
     size_t pathIndex() const { return pathIndex_; }
     bool walking() const { return pathIndex_ < path_.size(); }
     /// The last ground point clicked (presentation: the destination marker).
@@ -59,8 +86,13 @@ public:
             } else if (e.type == bg::EventType::Key) {
                 const auto k = bg::asKey(e);
                 if (k.key == bg::Key::MouseLeft) {
-                    if (k.down && !held_) pressed_ = true;
-                    held_ = k.down;
+                    if (k.down && !held_ && !blocked_) pressed_ = true;
+                    held_ = k.down && !blocked_;
+                } else if (k.key == bg::Key::MouseRight) {
+                    skillHeld_ = k.down && !blocked_;
+                } else if (k.down && !blocked_ && k.key >= bg::Key::F1 && k.key <= bg::Key::F8) {
+                    const int slot = static_cast<int>(k.key) - static_cast<int>(bg::Key::F1);
+                    if (hotkeys_[static_cast<size_t>(slot)] >= 0) selectSkill(hotkeys_[static_cast<size_t>(slot)]);
                 }
             }
         }
@@ -72,20 +104,35 @@ public:
         if (world == nullptr || !game_.hasPrediction()) return cmd;
         const HeroMotion<S>& hero = game_.localHero();
         cmd.travelSeq = hero.travelSeq;
+        copyRequest(cmd);
         if (hero.travelSeq != pathTravelSeq_) {
             stop();
             pathTravelSeq_ = hero.travelSeq;
         }
 
         ticksSinceRepath_++;
+        ticksSinceAbility_++;
+        if (!hero.alive) {
+            stop();
+            attackTarget_ = 0;
+            pressed_ = false;
+            return cmd;
+        }
+        hovered_ = enemyUnderCursor(hero);
+        const bool combat = !world->region(hero.region).isSafeZone();
         if (pressed_) {
             pressed_ = false;
             ticksSinceRepath_ = 0;
-            moveToCursor(*world, hero);
-        } else if (held_ && ticksSinceRepath_ >= ControllerTuning::RepathTicks) {
+            attackTarget_ = combat ? hovered_ : 0;
+            if (attackTarget_ == 0) moveToCursor(*world, hero);
+        } else if (held_ && attackTarget_ == 0 && ticksSinceRepath_ >= ControllerTuning::RepathTicks) {
+            // While attacking, holding keeps the same target (D2); otherwise keep walking.
             ticksSinceRepath_ = 0;
             moveToCursor(*world, hero);
         }
+
+        if (skillHeld_ && combat && ticksSinceAbility_ >= ControllerTuning::AbilityRequestTicks) castSkill(cmd, hero);
+        else if (attackTarget_ != 0) updateAttack(cmd, *world, hero);
 
         const V dir = followPath(hero);
         cmd.moveX = static_cast<int16_t>(O::floorToInt(O::mulInt(dir.x, 1024)));
@@ -100,6 +147,94 @@ public:
     }
 
 private:
+    const SnapshotEnemy* enemy(uint16_t id) const {
+        const Snapshot* s = game_.latest();
+        if (s == nullptr || id == 0) return nullptr;
+        for (const SnapshotEnemy& e : s->enemies)
+            if (e.id == id && !e.dead) return &e;
+        return nullptr;
+    }
+
+    uint16_t enemyUnderCursor(const HeroMotion<S>& hero) const {
+        const Snapshot* s = game_.latest();
+        if (s == nullptr) return 0;
+        if (const auto picked = picker_.enemyAt(pointerX_, pointerY_)) return enemy(*picked) != nullptr ? *picked : 0;
+        const auto ground = picker_.groundAt(pointerX_, pointerY_);
+        if (!ground) return 0;
+        (void)hero;
+        uint16_t best = 0;
+        int64_t bestD = 0;
+        for (const SnapshotEnemy& e : s->enemies) {
+            if (e.dead) continue;
+            const int reach = game_.data().characters()[e.character].radius() + ControllerTuning::PickSlack;
+            const int64_t dx = e.x / 16 - ground->x, dy = e.y / 16 - ground->y;
+            const int64_t d = dx * dx + dy * dy;
+            if (d <= int64_t{reach} * reach && (best == 0 || d < bestD)) {
+                best = e.id;
+                bestD = d;
+            }
+        }
+        return best;
+    }
+
+    /// Every command repeats the latest request; the server acts when abilitySeq changes, so a
+    /// lost packet delays a request instead of dropping it, and repeats never double it.
+    void request(HeroCommand& cmd, int slot, Point target, uint16_t targetEnemy) {
+        last_.abilitySeq = ++abilitySeq_;
+        last_.ability = static_cast<uint8_t>(slot);
+        last_.targetX = static_cast<int16_t>(std::clamp(target.x, 0, Config::MaxRegionSize));
+        last_.targetY = static_cast<int16_t>(std::clamp(target.y, 0, Config::MaxRegionSize));
+        last_.targetEntity = static_cast<uint16_t>(targetEnemy == 0 ? 0 : targetEnemy + 1);
+        copyRequest(cmd);
+        ticksSinceAbility_ = 0;
+    }
+    void copyRequest(HeroCommand& cmd) const {
+        cmd.abilitySeq = last_.abilitySeq;
+        cmd.ability = last_.ability;
+        cmd.targetX = last_.targetX;
+        cmd.targetY = last_.targetY;
+        cmd.targetEntity = last_.targetEntity;
+    }
+
+    void castSkill(HeroCommand& cmd, const HeroMotion<S>& hero) {
+        Point target;
+        if (const SnapshotEnemy* e = enemy(hovered_)) target = {e->x / 16, e->y / 16};
+        else if (const auto ground = picker_.groundAt(pointerX_, pointerY_)) target = *ground;
+        else return;
+        // Casting stops movement and cancels the attack-move.
+        stop();
+        attackTarget_ = 0;
+        (void)hero;
+        request(cmd, selectedSkill_ + 1, target, hovered_);
+    }
+
+    void updateAttack(HeroCommand& cmd, const World& world, const HeroMotion<S>& hero) {
+        const SnapshotEnemy* e = enemy(attackTarget_);
+        if (e == nullptr) {
+            attackTarget_ = 0;
+            stop();
+            return;
+        }
+        const AbilityStats* basic = game_.data().findAbility("BasicAttack");
+        const int range = (basic != nullptr ? static_cast<int>(roundNum(basic->range)) : 150) + game_.data().characters()[e->character].radius();
+        const Point target{e->x / 16, e->y / 16};
+        const Point at = M::toPoint(hero.position);
+        const int64_t dx = target.x - at.x, dy = target.y - at.y;
+        if (dx * dx + dy * dy > int64_t{range} * range) {
+            // Chase: refresh the path toward the (moving) target.
+            if (ticksSinceRepath_ >= ControllerTuning::ChaseRepathTicks || !walking()) {
+                ticksSinceRepath_ = 0;
+                setDestination(world, hero, target);
+            }
+            return;
+        }
+        stop();
+        if (ticksSinceAbility_ >= ControllerTuning::AbilityRequestTicks) {
+            request(cmd, 0, target, attackTarget_);
+            if (!held_) attackTarget_ = 0; // single click = single attack
+        }
+    }
+
     void moveToCursor(const World& world, const HeroMotion<S>& hero) {
         const auto ground = picker_.groundAt(pointerX_, pointerY_);
         if (!ground) return;
@@ -145,6 +280,15 @@ private:
     bool held_ = false;
     bool pressed_ = false;
     int ticksSinceRepath_ = 0;
+    int ticksSinceAbility_ = 1000;
+    bool skillHeld_ = false;
+    bool blocked_ = false;
+    uint8_t abilitySeq_ = 0;
+    HeroCommand last_{};
+    int selectedSkill_ = 0;
+    std::array<int, ControllerTuning::NumHotkeys> hotkeys_{0, 1, 2, -1, -1, -1, -1, -1};
+    uint16_t attackTarget_ = 0;
+    uint16_t hovered_ = 0;
     std::vector<Point> path_;
     size_t pathIndex_ = 0;
     uint8_t pathTravelSeq_ = 0;

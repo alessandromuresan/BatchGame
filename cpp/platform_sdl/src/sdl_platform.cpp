@@ -21,6 +21,7 @@ Key mapScancode(SDL_Scancode scancode) {
     const int s = static_cast<int>(scancode);
     if (s >= SDL_SCANCODE_A && s <= SDL_SCANCODE_Z) return static_cast<Key>(static_cast<int>(Key::A) + (s - SDL_SCANCODE_A));
     if (s >= SDL_SCANCODE_1 && s <= SDL_SCANCODE_9) return static_cast<Key>(static_cast<int>(Key::D1) + (s - SDL_SCANCODE_1));
+    if (s >= SDL_SCANCODE_F1 && s <= SDL_SCANCODE_F12) return static_cast<Key>(static_cast<int>(Key::F1) + (s - SDL_SCANCODE_F1));
     switch (scancode) {
     case SDL_SCANCODE_0: return Key::D0;
     case SDL_SCANCODE_RETURN: return Key::Enter;

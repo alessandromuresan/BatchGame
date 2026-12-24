@@ -163,6 +163,7 @@ TEST_CASE_TEMPLATE("motion: walls stop and slide, blockers push out", S, bg::Fix
     CHECK(M::toPoint(pos).y > 900);
     // Blockers push out.
     r.blockers.push_back({{300, 300}, 50});
+    r.indexBlockers();
     pos = M::toVec({310, 300});
     M::resolve(r, pos, 40);
     CHECK(M::toPoint(pos).x >= 389);

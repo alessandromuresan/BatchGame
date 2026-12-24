@@ -50,6 +50,8 @@ debugging:
   --screenshot FILE   save the last frame as PNG (with --frames)
   --no-vsync          do not pace frames to the display
   --walk X,Y          the local hero clicks this hub-local point once connected (visual checks)
+  --autoplay SEED     a bot plays the windowed client (visual checks; pointer in world units)
+  --start-region N    heroes join in region N with every skill (pass it to replay-server too)
 --record NAME writes NAME.server.bgj and/or NAME.client.bgj
 )";
 
@@ -67,6 +69,8 @@ struct Options {
     std::optional<std::string> screenshot;
     bool vsync = true;
     std::optional<andesite::Point> walk;
+    int startRegion = 0;
+    std::optional<uint32_t> autoplay;
 
     std::optional<std::string> journalPath(const char* role) const {
         if (!record) return std::nullopt;
@@ -97,6 +101,8 @@ Options parse(int argc, char** argv) {
         else if (arg == "--frames") o.frames = std::stoi(value());
         else if (arg == "--screenshot") o.screenshot = value();
         else if (arg == "--no-vsync") o.vsync = false;
+        else if (arg == "--start-region") o.startRegion = std::stoi(value());
+        else if (arg == "--autoplay") o.autoplay = static_cast<uint32_t>(std::stoul(value()));
         else if (arg == "--walk") {
             const std::string v = value();
             const auto comma = v.find(',');
@@ -144,14 +150,18 @@ std::unique_ptr<std::ofstream> openJournal(const std::optional<std::string>& pat
 /// One server: ledger -> generic server -> game simulation.
 class ServerMachine {
 public:
-    ServerMachine(const andesite::GameData& data, uint32_t seed, bg::IEventSource& source, bg::IPacketSender& sender, bool verbose)
+    ServerMachine(const andesite::GameData& data, uint32_t seed, bg::IEventSource& source, bg::IPacketSender& sender, bool verbose, int startRegion = 0)
         : simulation(data, seed), server(sender, simulation), source_(source) {
+        simulation.setStartRegion(startRegion);
         if (!verbose) return;
         server.log = [](const std::string& message) { std::cout << "[server] " << message << "\n"; };
         simulation.onTickCompleted = [this](int tick, const andesite::GameEvents& events) {
             for (const auto& t : events.traveled.all())
                 std::cout << "[server] tick " << tick << ": player " << t.playerId << " travelled to "
                           << simulation.world().region(t.toRegion).displayName << "\n";
+            for (const auto& k : events.killed.all())
+                if (k.boss) std::cout << "[server] tick " << tick << ": " << simulation.data().characters()[static_cast<size_t>(k.character)].displayName << " slain\n";
+            for (const auto& d : events.heroDied.all()) std::cout << "[server] tick " << tick << ": player " << d.playerId << " died\n";
         };
     }
 
@@ -280,9 +290,9 @@ struct LiveServer {
     bg::LiveEventSource source;
     ServerMachine machine;
 
-    LiveServer(const andesite::GameData& data, uint32_t seed, bg::IClock& clock, uint16_t port, const std::optional<std::string>& journalPath)
+    LiveServer(const andesite::GameData& data, uint32_t seed, bg::IClock& clock, uint16_t port, const std::optional<std::string>& journalPath, int startRegion)
         : transport(bg::os::UdpTransport::listen(port)), journal(openJournal(journalPath)), source(clock, {&transport}, journal.get()),
-          machine(data, seed, source, transport, true) {}
+          machine(data, seed, source, transport, true, startRegion) {}
 };
 
 struct LiveClient {
@@ -331,9 +341,9 @@ void runFrames(const Options& o, ClientMachine& client, bg::sdl::SdlPlatform& wi
 
 int runHost(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
-    LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"));
+    LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"), o.startRegion);
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - host :" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
-    LiveClient client(data, clock, "127.0.0.1", o.port, &window, o.journalPath("client"), std::nullopt, o.walk);
+    LiveClient client(data, clock, "127.0.0.1", o.port, &window, o.journalPath("client"), o.autoplay, o.walk);
     auto bots = makeBots(data, clock, o.port, o.bots);
     runFrames(o, client.machine, window, [&] {
         server.machine.step();
@@ -349,7 +359,7 @@ std::atomic<bool> stopRequested{false};
 
 int runServer(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
-    LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"));
+    LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"), o.startRegion);
     auto bots = makeBots(data, clock, o.port, o.bots);
     std::signal(SIGINT, [](int) { stopRequested = true; });
     std::cout << "[server] listening on UDP " << o.port << ", world seed " << o.seed << ", Ctrl+C to stop" << std::endl;
@@ -367,7 +377,7 @@ int runServer(const Options& o, const andesite::GameData& data) {
 int runClient(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - " + o.host + ":" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
-    LiveClient client(data, clock, o.host, o.port, &window, o.journalPath("client"), std::nullopt, o.walk);
+    LiveClient client(data, clock, o.host, o.port, &window, o.journalPath("client"), o.autoplay, o.walk);
     runFrames(o, client.machine, window, [] {});
     return 0;
 }
@@ -376,7 +386,7 @@ int replayServer(const Options& o, const andesite::GameData& data) {
     std::ifstream in(o.requireFile(), std::ios::binary);
     if (!in) throw std::runtime_error("cannot read " + o.requireFile());
     bg::ReplayEventSource source(in);
-    ServerMachine server(data, o.seed, source, bg::NullPacketSender::instance(), true);
+    ServerMachine server(data, o.seed, source, bg::NullPacketSender::instance(), true, o.startRegion);
     while (server.step()) {
     }
     std::cout << "[server] final: " << server.summary() << "\n";
@@ -389,8 +399,8 @@ int replayClient(const Options& o, const andesite::GameData& data) {
     if (!in) throw std::runtime_error("cannot read " + o.requireFile());
     bg::ReplayEventSource source(in);
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - replay", WindowWidth, WindowHeight, o.vsync);
-    // A recorded --walk client used region-local pointer units; a person's used pixels.
-    ClientParts parts(data, o.walk.has_value());
+    // A recorded --walk or --autoplay client used region-local pointer units; a person's pixels.
+    ClientParts parts(data, o.walk.has_value() || o.autoplay.has_value());
     ClientMachine client(parts, clock, source, bg::NullPacketSender::instance(), &window, true);
     runFrames(o, client, window, [] {});
     return 0;

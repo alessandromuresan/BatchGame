@@ -64,12 +64,13 @@ TEST_CASE_TEMPLATE("session: walking through a hub portal travels to the level",
     const World& world = session.sim().world();
     const Portal& portal = hubPortalTo(world, 0);
     auto& client = session.client(0);
+    const int seqBefore = session.sim().heroes()[0].motion.travelSeq;
 
     client.input.click(portal.position);
     const bool traveled = session.runUntil([&] { return session.sim().heroes()[0].motion.region == portal.destRegion; }, 10000);
     REQUIRE(traveled);
     const auto& hero = session.sim().heroes()[0].motion;
-    CHECK(hero.travelSeq == 1);
+    CHECK(hero.travelSeq == seqBefore + 1);
     CHECK(distSqToPoint(hero.position, world.region(portal.destRegion).arrival) < 20 * 20);
 
     // The client follows, and keeps predicting in the new region.

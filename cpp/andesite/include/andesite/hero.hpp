@@ -36,8 +36,11 @@ inline Angle16 turnAngle(Angle16 from, Angle16 to, int maxStep) {
 template <bg::SimScalar S>
 struct HeroMotion {
     bool connected = false;
+    bool alive = true;
     uint8_t region = 0;
     bg::Vec2<S> position{};
+    /// Knockback (uu per second), decaying each tick (the boss's charge throws heroes aside).
+    bg::Vec2<S> push{};
     Angle16 facing = 16384;
     uint8_t travelSeq = 0;
     bool moving = false;
@@ -54,9 +57,17 @@ void stepHero(const World& world, HeroMotion<S>& hero, const HeroCommand& comman
     using O = bg::ScalarOps<S>;
     using M = Motion<S>;
     hero.moving = false;
-    if (!hero.connected || command.travelSeq != hero.travelSeq) return;
+    if (!hero.connected || !hero.alive || hero.region >= world.regionCount()) return;
+    if (!O::isZero(hero.push.x) || !O::isZero(hero.push.y)) {
+        M::move(world.region(hero.region), hero.position, {O::divInt(hero.push.x, Config::TicksPerSecond), O::divInt(hero.push.y, Config::TicksPerSecond)},
+                World::HeroRadius);
+        hero.position = M::snap(hero.position);
+        hero.push = M::snap(hero.push - bg::Vec2<S>{O::divInt(hero.push.x, 8), O::divInt(hero.push.y, 8)});
+        if (bg::lengthSquared(hero.push) < O::mulWide(O::fromInt(30), O::fromInt(30))) hero.push = {};
+        return; // no walking while thrown
+    }
+    if (command.travelSeq != hero.travelSeq) return;
     if (command.moveX == 0 && command.moveY == 0) return;
-    if (hero.region >= world.regionCount()) return;
     const bg::Vec2<S> wanted{O::ratio(command.moveX, 1024), O::ratio(command.moveY, 1024)};
     const bg::Vec2<S> dir = bg::normalizeOr(wanted, bg::Vec2<S>{});
     if (O::isZero(dir.x) && O::isZero(dir.y)) return;
