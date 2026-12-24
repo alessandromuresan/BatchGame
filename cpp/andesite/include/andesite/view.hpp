@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "andesite/character_art.hpp"
 #include "andesite/client_game.hpp"
 #include "andesite/controller.hpp"
 #include "andesite/random.hpp"
@@ -90,9 +91,8 @@ private:
 inline std::vector<DrawItem> buildRegionScene(const World& world, const Region& region) {
     std::vector<DrawItem> items;
     const BiomeTheme& theme = region.theme;
-    const bool dungeon = region.kind == RegionKind::Dungeon;
-    const float exposure = dungeon ? 1.3f : 1.0f;
-    auto add = [&](Shape s, const UeTransform& t, const Color& c, float emissive = 0) { items.push_back({s, model(s, t), toDisplay(c, exposure), emissive}); };
+    // Colours are albedo: the lighting (setLighting) does the rest.
+    auto add = [&](Shape s, const UeTransform& t, const Color& c, float emissive = 0) { items.push_back({s, model(s, t), toDisplay(c), emissive}); };
 
     if (region.kind == RegionKind::Hub) {
         const float cx = static_cast<float>(region.width) * 0.5f, cy = static_cast<float>(region.height) * 0.5f;
@@ -142,7 +142,7 @@ inline std::vector<DrawItem> buildRegionScene(const World& world, const Region& 
                 const float sx = alongY ? WallThickness / 100 : (cell + WallThickness * 2) / 100;
                 const float sy = alongY ? (cell + WallThickness * 2) / 100 : WallThickness / 100;
                 // Brighter than the tuning colour until the hero's point light exists (step 4).
-                add(Shape::Cube, {0, 0, 0, ex, ey, height * 0.5f, sx, sy, height / 100}, scaled(theme.wallColor, 220));
+                add(Shape::Cube, {0, 0, 0, ex, ey, height * 0.5f, sx, sy, height / 100}, theme.wallColor);
             }
         }
     }
@@ -256,15 +256,50 @@ inline void addPortal(std::vector<DrawItem>& items, const Portal& p) {
     const float rx = -std::sin(radians(facing)), ry = std::cos(radians(facing)); // the gate's right (UE +Y rotated)
     const Color frame = rgb(12, 12, 13);
     const Color veil = p.sealed ? rgb(8, 8, 9) : p.color;
-    items.push_back({Shape::Cylinder, model(Shape::Cylinder, {0, 0, 0, x - rx * 110, y - ry * 110, 60, 0.3f, 0.3f, 2.6f}), toDisplay(frame, 3), 0});
-    items.push_back({Shape::Cylinder, model(Shape::Cylinder, {0, 0, 0, x + rx * 110, y + ry * 110, 60, 0.3f, 0.3f, 2.6f}), toDisplay(frame, 3), 0});
-    items.push_back({Shape::Cube, model(Shape::Cube, {0, facing, 0, x, y, 200, 0.35f, 2.6f, 0.3f}), toDisplay(frame, 3), 0});
+    items.push_back({Shape::Cylinder, model(Shape::Cylinder, {0, 0, 0, x - rx * 110, y - ry * 110, 60, 0.3f, 0.3f, 2.6f}), toDisplay(frame), 0});
+    items.push_back({Shape::Cylinder, model(Shape::Cylinder, {0, 0, 0, x + rx * 110, y + ry * 110, 60, 0.3f, 0.3f, 2.6f}), toDisplay(frame), 0});
+    items.push_back({Shape::Cube, model(Shape::Cube, {0, facing, 0, x, y, 200, 0.35f, 2.6f, 0.3f}), toDisplay(frame), 0});
     items.push_back({Shape::Sphere, model(Shape::Sphere, {0, facing, 0, x, y, 70, 0.1f, 1.8f, 2.4f}), toDisplay(veil, 1), p.sealed ? 0.2f : 0.85f});
 }
 
 inline bg::Color heroColor(int look) {
     static const bg::Color colors[4] = {{200, 170, 120, 255}, {110, 190, 110, 255}, {110, 150, 220, 255}, {220, 210, 190, 255}};
     return colors[look & 3];
+}
+
+inline Vec3f linear(const Color& c) { return {toFloat(c.r), toFloat(c.g), toFloat(c.b)}; }
+
+/// The original's light rig (ASWorldSubsystem, ASRegionActor, the characters and effects):
+/// dim blue moonlight outdoors only (dungeons are lit by point lights alone), the biome's height
+/// fog, and a fixed exposure.
+struct LightTuning {
+    static constexpr float Exposure = 1.0f;
+    static constexpr float Vignette = 0.6f;
+    static constexpr float MoonLux = 0.6f;
+    static constexpr float MoonPitch = -50, MoonYaw = 30; // degrees, UE rotator
+    static constexpr float HeroCandela = 70, HeroRadius = 1100, HeroHeight = 450;
+    static constexpr float TorchCandela = 15, TorchRadius = 900, TorchHeight = 220;
+    static constexpr float TownCandela = 60, TownRadius = 2600, TownHeight = 700;
+    static constexpr float ProjectileCandela = 30, ProjectileRadius = 450;
+    static constexpr float BurstCandela = 60;
+    static constexpr float TelegraphCandela = 25;
+    // Not in the original's code: its emissive portal veils lit the floor through Lumen.
+    static constexpr float PortalCandela = 12, PortalRadius = 700;
+};
+
+inline bg::gfx::Lighting regionLighting(const Region& region) {
+    bg::gfx::Lighting l;
+    l.exposure = LightTuning::Exposure;
+    l.vignette = LightTuning::Vignette;
+    l.fogColor = linear(region.theme.fogColor);
+    l.fogDensity = toFloat(region.theme.fogDensity);
+    if (region.kind != RegionKind::Dungeon) {
+        const float p = radians(LightTuning::MoonPitch), y = radians(LightTuning::MoonYaw);
+        // Toward the light: minus the rotator's forward, UE (x, y, z) -> here (x, z, y).
+        l.sunDirection = {-std::cos(p) * std::cos(y), -std::sin(p), -std::cos(p) * std::sin(y)};
+        l.sunColor = Vec3f{0.55f, 0.6f, 0.85f} * LightTuning::MoonLux;
+    }
+    return l;
 }
 
 /// Placeholder body colour of an enemy archetype (until the skeletal meshes, step 4): the
@@ -304,6 +339,8 @@ public:
 
     /// The controller's walking destination, for the marker (optional).
     void setController(const HeroController<S>* controller) { controller_ = controller; }
+    /// Skinned characters (optional: without it they are capsules).
+    void setArt(CharacterArt* art) { art_ = art; }
 
     /// The living enemy drawn under a pixel: its capsule's screen rectangle, nearest first.
     std::optional<uint16_t> enemyAt(int px, int py) const override {
@@ -380,7 +417,13 @@ public:
         hasCamera_ = true;
 
         const Region& region = world->region(regionIndex);
-        r.beginFrame(view::toDisplay(region.theme.fogColor, 3), camera_);
+        const float dt = lastFrameMs_ == 0 ? 0.0f : std::min(static_cast<float>(nowMs - lastFrameMs_) / 1000.0f, 0.1f);
+        lastFrameMs_ = nowMs;
+        lighting_ = regionLighting(region);
+        const view::Vec3f sky = lighting_.display(lighting_.fogColor);
+        r.beginFrame({static_cast<uint8_t>(sky.x * 255), static_cast<uint8_t>(sky.y * 255), static_cast<uint8_t>(sky.z * 255), 255}, camera_);
+        gatherLights(*world, region, *latest, hx, hy, nowMs);
+        r.setLighting(lighting_);
         for (const DrawItem& item : scene_) {
             // Cull what is far off screen (the camera sees ~2500 uu around the hero).
             const float dx = item.matrix.m[12] - hx, dz = item.matrix.m[14] - hy;
@@ -412,7 +455,7 @@ public:
             addPortal(gate, portal);
             for (const DrawItem& item : gate) r.drawMesh(mesh(item.shape), item.matrix, item.color, item.emissive);
         }
-        drawEnemies(r, *latest, previous, alpha, nowMs);
+        drawEnemies(r, *latest, previous, alpha, nowMs, dt);
         drawProjectiles(r, *latest, sinceSnapshot);
         drawEffects(r, *latest, sinceSnapshot, nowMs);
         for (int id = 0; id < Config::MaxPlayers; id++) {
@@ -435,6 +478,9 @@ public:
                     }
                 }
             }
+            const CharacterStats& stats = game_.data().character("Hero");
+            const std::string& mesh = stats.meshVariants.empty() ? stats.mesh : stats.meshVariants[h.look % stats.meshVariants.size()];
+            if (drawCharacter(r, 1000 + id, stats, mesh, x, y, facing, dt, h.dead, h.action, h.actionSeq, {255, 255, 255, 255}, 0, !h.dead)) continue;
             bg::Color color = heroColor(h.look);
             if (h.dead) color = color.scale(0.35f);
             else if (flash(1000 + id, h.action, h.actionSeq, nowMs, Action::Hit)) color = {255, 120, 110, 255};
@@ -485,7 +531,7 @@ private:
         return seen.action == kind && nowMs - seen.at < 120;
     }
 
-    void drawEnemies(bg::IRenderer& r, const Snapshot& latest, const Snapshot* previous, float alpha, uint32_t nowMs) {
+    void drawEnemies(bg::IRenderer& r, const Snapshot& latest, const Snapshot* previous, float alpha, uint32_t nowMs, float dt) {
         using view::Mat4;
         drawn_.clear();
         const auto& chars = game_.data().characters();
@@ -504,6 +550,9 @@ private:
             const float radius = static_cast<float>(c.radius());
             const float height = static_cast<float>(c.halfHeight()) * 2 - 30;
             const float facing = static_cast<float>(e.facing) * 2 * view::Pi / 65536.0f;
+            if (!e.dead) drawn_.push_back({e.id, x, y, radius, height});
+            if (drawCharacter(r, e.id, c, c.mesh, x, y, facing, dt, e.dead, e.action, e.actionSeq, {255, 255, 255, 255}, e.id == hovered ? 0.2f : 0.0f, false))
+                continue;
             bg::Color color = view::enemyColor(c);
             if (e.dead) {
                 // Corpse: the capsule lying on the floor.
@@ -513,13 +562,102 @@ private:
                            color.scale(0.35f), 0.05f);
                 continue;
             }
-            drawn_.push_back({e.id, x, y, radius, height});
             if (flash(e.id, e.action, e.actionSeq, nowMs, Action::Hit)) color = {255, 235, 220, 255};
             if (e.id == hovered) color = color.scale(1.35f);
             const bool windup = e.action == Action::ChargeWindup || e.action == Action::Summon;
             if (e.boss && windup) color = {static_cast<uint8_t>(std::min(255, color.r + 80)), color.g, color.b, 255};
             drawCapsule(r, x, y, facing, radius, height, color, e.boss ? 0.25f : 0.1f);
         }
+    }
+
+    /// A skinned character, animated. False when there is no art for it (draw a capsule).
+    bool drawCharacter(bg::IRenderer& r, int key, const CharacterStats& stats, const std::string& meshPath, float x, float y, float facing, float dt, bool dead,
+                       Action action, uint8_t actionSeq, bg::Color tint, float emissive, bool silhouette) {
+        if (art_ == nullptr || meshPath.empty()) return false;
+        const CharacterArt::Model* m = art_->model(r, meshPath);
+        if (m == nullptr) return false;
+        Track& t = tracks_[key];
+        if (t.seenAt != 0 && dt > 0) {
+            const float dx = x - t.x, dy = y - t.y, moved = std::sqrt(dx * dx + dy * dy);
+            const float speed = moved > 400 ? 0.0f : moved / dt; // a jump is travel, not speed
+            t.speed += (speed - t.speed) * std::min(1.0f, dt * 12);
+        }
+        t.x = x;
+        t.y = y;
+        t.seenAt = lastFrameMs_;
+        t.animator.update(stats, art_->clips(), dt, t.speed, dead, action, actionSeq);
+        t.animator.pose(art_->skeleton(), joints_);
+        const float scale = 100.0f * view::toFloat(stats.meshScale);
+        const view::Mat4 model = view::Mat4::translation({x, 0, y}) * view::Mat4::rotationY(view::Pi / 2 - facing) * view::Mat4::scaling({scale, scale, scale});
+        r.drawSkinned(m->mesh, model, joints_, tint, emissive);
+        if (silhouette) r.drawSkinnedSilhouette(m->mesh, model, joints_, {200, 170, 120, 110});
+        return true;
+    }
+
+    /// The point lights near the hero, nearest first (the renderer takes the first 32).
+    void gatherLights(const World& world, const Region& region, const Snapshot& latest, float hx, float hy, uint32_t nowMs) {
+        using T = view::LightTuning;
+        using view::Vec3f;
+        auto& points = lighting_.points;
+        points.clear();
+        auto add = [&](float x, float height, float y, Vec3f color, float candela, float radius) {
+            if (candela <= 0) return;
+            const float dx = x - hx, dy = y - hy;
+            if (dx * dx + dy * dy > (radius + 3000) * (radius + 3000)) return;
+            points.push_back({{x, height, y}, color, candela, radius});
+        };
+        for (const SnapshotHero& h : latest.heroes)
+            if (h.connected && !h.dead && h.region == region.index) {
+                const bool me = &h == &latest.heroes[static_cast<size_t>(std::max(game_.localPlayerId(), 0))];
+                const float x = me ? hx : static_cast<float>(h.x) / 16, y = me ? hy : static_cast<float>(h.y) / 16;
+                add(x, T::HeroHeight, y, {1.0f, 0.84f, 0.67f}, T::HeroCandela, T::HeroRadius);
+            }
+        const Vec3f accent = view::linear(region.theme.accentColor);
+        for (const Point t : region.layout.torches) add(static_cast<float>(t.x), T::TorchHeight, static_cast<float>(t.y), accent, T::TorchCandela, T::TorchRadius);
+        if (region.kind == RegionKind::Hub)
+            add(static_cast<float>(region.width) * 0.5f, T::TownHeight, static_cast<float>(region.height) * 0.5f, accent, T::TownCandela, T::TownRadius);
+        for (const Portal& p : world.portals())
+            if (p.region == region.index && !p.sealed)
+                add(static_cast<float>(p.position.x), 200, static_cast<float>(p.position.y), view::linear(p.color), T::PortalCandela, T::PortalRadius);
+        for (const SnapshotPortal& p : latest.townPortals)
+            if (p.region == region.index) add(static_cast<float>(p.x), 200, static_cast<float>(p.y), {0.1f, 0.4f, 1.0f}, T::PortalCandela, T::PortalRadius);
+        const auto& chars = game_.data().characters();
+        for (const SnapshotEnemy& e : latest.enemies) {
+            const CharacterStats& c = chars[e.character];
+            if (e.dead || c.glowIntensity.num <= 0) continue;
+            const float f = static_cast<float>(e.facing) * 2 * view::Pi / 65536.0f, reach = static_cast<float>(c.radius()) * 1.6f;
+            add(static_cast<float>(e.x) / 16 + std::cos(f) * reach, static_cast<float>(c.halfHeight()) * 1.7f, static_cast<float>(e.y) / 16 + std::sin(f) * reach,
+                view::linear(c.glowColor), view::toFloat(c.glowIntensity), view::toFloat(c.glowRadius));
+        }
+        const auto& abilities = game_.data().abilities();
+        for (const SnapshotProjectile& p : latest.projectiles) {
+            Vec3f color = p.ability < abilities.size() ? view::linear(abilities[p.ability].projectileColor) : Vec3f{1, 0.45f, 0.1f};
+            const Color& own = chars[std::min<size_t>(p.character, chars.size() - 1)].projectileColor;
+            if (own.r.num > 0 || own.g.num > 0 || own.b.num > 0) color = view::linear(own);
+            add(static_cast<float>(p.x) / 16, 90, static_cast<float>(p.y) / 16, color, T::ProjectileCandela, T::ProjectileRadius);
+        }
+        for (const SnapshotEffect& e : latest.effects) {
+            const float age = static_cast<float>(e.ageTicks) / std::max<float>(1, e.lifeTicks);
+            const Vec3f color = e.ability < abilities.size() ? view::linear(abilities[e.ability].projectileColor) : Vec3f{1, 0.45f, 0.1f};
+            const float x = static_cast<float>(e.x) / 16, y = static_cast<float>(e.y) / 16;
+            if (e.kind == EffectKind::Burst) add(x, 120, y, color, T::BurstCandela * (1 - age), static_cast<float>(e.radius) * 2);
+            else if (e.kind == EffectKind::Telegraph) {
+                const float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(nowMs) / 90.0f);
+                const float dx = static_cast<float>(e.dirX) / 1024, dy = static_cast<float>(e.dirY) / 1024, length = static_cast<float>(e.length);
+                for (int i = 0; i < 3; i++) {
+                    const float along = length * (static_cast<float>(i) + 0.5f) / 3;
+                    add(x + dx * along, 60, y + dy * along, {1.0f, 0.25f, 0.1f}, T::TelegraphCandela * pulse * (0.4f + 0.6f * age),
+                        std::max(length / 3, static_cast<float>(e.radius)) * 0.9f);
+                }
+            }
+        }
+        std::sort(points.begin(), points.end(), [&](const bg::gfx::PointLight& a, const bg::gfx::PointLight& b) {
+            const float da = (a.position.x - hx) * (a.position.x - hx) + (a.position.z - hy) * (a.position.z - hy);
+            const float db = (b.position.x - hx) * (b.position.x - hx) + (b.position.z - hy) * (b.position.z - hy);
+            return da < db;
+        });
+        // Forget characters not drawn for a while.
+        for (auto it = tracks_.begin(); it != tracks_.end();) it = nowMs - it->second.seenAt > 5000 ? tracks_.erase(it) : std::next(it);
     }
 
     void drawProjectiles(bg::IRenderer& r, const Snapshot& latest, float sinceSnapshotMs) {
@@ -674,6 +812,16 @@ private:
         Action action = Action::None;
     };
     std::unordered_map<int, SeenAction> actionSeen_;
+    CharacterArt* art_ = nullptr;
+    struct Track {
+        float x = 0, y = 0, speed = 0;
+        uint32_t seenAt = 0;
+        Animator animator;
+    };
+    std::unordered_map<int, Track> tracks_;
+    std::vector<bg::gfx::Mat4> joints_;
+    bg::gfx::Lighting lighting_;
+    uint32_t lastFrameMs_ = 0;
 };
 
 } // namespace andesite

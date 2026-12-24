@@ -5,6 +5,15 @@
 
 namespace bg::gfx {
 
+Vec3f Lighting::display(Vec3f radiance) const {
+    auto curve = [this](float x) {
+        x *= exposure;
+        const float mapped = std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f);
+        return std::pow(mapped, 1.0f / 2.2f);
+    };
+    return {curve(radiance.x), curve(radiance.y), curve(radiance.z)};
+}
+
 Mat4 Mat4::identity() {
     Mat4 r;
     r.m[0] = r.m[5] = r.m[10] = r.m[15] = 1;

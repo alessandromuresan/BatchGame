@@ -164,14 +164,32 @@ same scalar template as the shooter, so it runs in fixed point and contains no f
   life and mana, and the viewer's own cooldowns.
 - **View.** `andesite/view.hpp` rebuilds each region from UE basic shapes, as the original's
   region actor did, and uses the original's camera (1600 uu boom, pitch -55, yaw 45, 45 degree FOV).
-  Characters are placeholder capsules for now, until the skeletal meshes (step 4). Hits flash and
-  corpses lie down. A placeholder HUD shows life and mana bars and skill slots with cooldowns.
+  A placeholder HUD shows life and mana bars and skill slots with cooldowns.
+- **Characters.** `andesite/assets/` holds the original's generated characters and the Quaternius
+  animation libraries (CC0). The engine reads them with its own `.glb` loader (`bg/gltf.hpp`) and
+  plays them with `bg/skeleton.hpp`: a skeleton, clips bound to it by joint name, and joint
+  matrices.
+  - The renderer skins each vertex to one joint (`drawSkinned`), as the generated parts are rigid.
+  - `andesite/character_art.hpp` ports the original's animation rules. Clips switch at once.
+    Locomotion follows the speed: Idle, Move scaled by `MoveAnimSpeed`, and Run. One-shot actions
+    come from the snapshot's action sequence. Death holds its last frame.
+- **Lighting.** `IRenderer::setLighting` lights a frame roughly the way UE does: Lambertian
+  surfaces, inverse-square candela point lights, exponential height fog, a fixed exposure, a
+  filmic tone curve and a vignette. The view sets up the original's lights:
+  - dim moonlight outdoors only;
+  - the hero light (70 cd at 450 uu);
+  - torches, the town light and the boss glow;
+  - lights for projectiles, bursts and the charge telegraph.
+
+  The original also used Lumen global illumination. To stand in for it, the falloff near each
+  light is softened and portals get a small light of their own.
 
 ```sh
 cpp/build/andesite host --bots 2                 # click to walk; the portals lead to the levels
 cpp/build/andesite host --record run --seed 7
 cpp/build/andesite replay-server run.server.bgj --seed 7
 cpp/build/andesite host --start-region 6 --autoplay 5   # watch a bot fight in a dungeon
+cpp/build/andesite host --start-region 6 --spawn Husk,Brute,Slinger   # an arena
 ```
 
 ## Known simplifications

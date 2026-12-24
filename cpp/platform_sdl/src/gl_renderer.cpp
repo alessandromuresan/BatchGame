@@ -73,6 +73,9 @@ constexpr GLboolean GL_FALSE = 0, GL_TRUE = 1;
     X(void, Uniform3f, GLint, GLfloat, GLfloat, GLfloat)                                            \
     X(void, Uniform2f, GLint, GLfloat, GLfloat)                                                     \
     X(void, Uniform1f, GLint, GLfloat)                                                              \
+    X(void, Uniform1i, GLint, GLint)                                                                \
+    X(void, Uniform3fv, GLint, GLsizei, const GLfloat*)                                             \
+    X(void, Uniform1fv, GLint, GLsizei, const GLfloat*)                                             \
     X(void, GenVertexArrays, GLsizei, GLuint*)                                                      \
     X(void, BindVertexArray, GLuint)                                                                \
     X(void, DeleteVertexArrays, GLsizei, const GLuint*)                                             \
@@ -117,25 +120,105 @@ layout(location = 1) in vec3 aNormal;
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
 out vec3 vNormal;
+out vec3 vWorld;
+out vec4 vColor;
 void main() {
     vNormal = transpose(inverse(mat3(uModel))) * aNormal; // correct under non-uniform scaling
-    gl_Position = uViewProjection * uModel * vec4(aPosition, 1.0);
+    vec4 world = uModel * vec4(aPosition, 1.0);
+    vWorld = world.xyz;
+    vColor = vec4(1.0);
+    gl_Position = uViewProjection * world;
+}
+)";
+
+constexpr int MaxJoints = 80;
+
+constexpr const char* SkinnedVertex = R"(#version 330 core
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in float aJoint;
+uniform mat4 uViewProjection;
+uniform mat4 uModel;
+uniform mat4 uJoints[80];
+out vec3 vNormal;
+out vec3 vWorld;
+out vec4 vColor;
+void main() {
+    mat4 skin = uModel * uJoints[int(aJoint + 0.5)];
+    vec4 world = skin * vec4(aPosition, 1.0);
+    vWorld = world.xyz;
+    vNormal = mat3(skin) * aNormal; // joints are rigid, the model scale uniform
+    vColor = aColor;
+    gl_Position = uViewProjection * world;
 }
 )";
 
 constexpr const char* MeshFragment = R"(#version 330 core
 in vec3 vNormal;
+in vec3 vWorld;
+in vec4 vColor;
 uniform vec4 uColor;
 uniform float uEmissive;
-uniform vec3 uLightDirection; // toward the light
+uniform vec3 uLightDirection; // toward the light (plain look)
+uniform int uLit;
+uniform vec3 uEye;
+uniform vec3 uAmbient;
+uniform vec3 uSunDirection;
+uniform vec3 uSunColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform float uFogFalloff;
+uniform float uExposure;
+uniform float uVignette;
+uniform vec2 uViewport;
+uniform int uPointCount;
+uniform vec3 uPointPosition[32];
+uniform vec3 uPointColor[32]; // colour * candela
+uniform float uPointRadius[32];
 out vec4 fragColor;
+
+vec3 curve(vec3 x) { // exposure, a filmic tone curve, sRGB
+    x *= uExposure;
+    return pow(clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0), vec3(1.0 / 2.2));
+}
+
 void main() {
+    vec4 base = uColor * vColor;
     vec3 n = normalize(vNormal);
-    float diffuse = max(dot(n, uLightDirection), 0.0);
-    float sky = 0.5 + 0.5 * n.y;                    // a little more light from above than below
-    float lit = 0.28 + 0.14 * sky + 0.62 * diffuse;
-    vec3 color = uColor.rgb * mix(lit, 1.0, uEmissive);
-    fragColor = vec4(color, uColor.a);
+    if (uLit == 0) {
+        float diffuse = max(dot(n, uLightDirection), 0.0);
+        float sky = 0.5 + 0.5 * n.y;                    // a little more light from above than below
+        float lit = 0.28 + 0.14 * sky + 0.62 * diffuse;
+        fragColor = vec4(base.rgb * mix(lit, 1.0, uEmissive), base.a);
+        return;
+    }
+    vec3 albedo = pow(base.rgb, vec3(2.2));
+    vec3 illuminance = uAmbient + uSunColor * max(dot(n, uSunDirection), 0.0);
+    for (int i = 0; i < uPointCount; i++) {
+        vec3 toLight = uPointPosition[i] - vWorld;
+        float d = length(toLight);
+        float r = uPointRadius[i];
+        if (d >= r) continue;
+        float window = clamp(1.0 - pow(d / r, 4.0), 0.0, 1.0);
+        float metres = d / 100.0;
+        // Inverse square, softened up close (the original's lights read as broad and soft).
+        illuminance += uPointColor[i] * (window * window / (metres * metres + 2.0)) * max(dot(n, toLight / max(d, 0.001)), 0.0);
+    }
+    vec3 color = mix(curve(albedo * illuminance / 3.14159), base.rgb, uEmissive);
+
+    // Exponential height fog along the view ray.
+    vec3 ray = vWorld - uEye;
+    float len = length(ray);
+    float falloff = uFogFalloff / 1000.0;
+    float k = falloff * ray.y;
+    float h = abs(k) > 0.0001 ? (1.0 - exp(-k)) / k : 1.0;
+    float fog = 1.0 - exp(-(uFogDensity / 1000.0) * exp(-falloff * uEye.y) * len * h);
+    color = mix(color, curve(uFogColor), clamp(fog, 0.0, 1.0));
+    // Vignette: darker toward the corners.
+    vec2 centered = gl_FragCoord.xy / uViewport * 2.0 - 1.0;
+    color *= 1.0 - uVignette * 0.5 * clamp(dot(centered, centered) * 0.5, 0.0, 1.0);
+    fragColor = vec4(color, base.a);
 }
 )";
 
@@ -161,6 +244,7 @@ struct OverlayVertexData {
 };
 
 struct GpuMesh {
+    bool skinned = false;
     GLuint vao = 0;
     GLuint vbo = 0;
     GLuint ebo = 0;
@@ -173,8 +257,16 @@ float channel(uint8_t c) { return static_cast<float>(c) / 255.0f; }
 
 struct GlRenderer::Impl {
     Gl gl;
-    GLuint meshProgram = 0;
-    GLint uViewProjection = -1, uModel = -1, uColor = -1, uEmissive = -1, uLightDirection = -1;
+    /// The uniforms both mesh programs share (static and skinned).
+    struct MeshProgram {
+        GLuint id = 0;
+        GLint viewProjection = -1, model = -1, color = -1, emissive = -1, lightDirection = -1, joints = -1;
+        GLint lit = -1, eye = -1, ambient = -1, sunDirection = -1, sunColor = -1, fogColor = -1, fogDensity = -1, fogFalloff = -1, exposure = -1;
+        GLint pointCount = -1, pointPosition = -1, pointColor = -1, pointRadius = -1, vignette = -1, viewport = -1;
+    };
+    MeshProgram meshProgram, skinnedProgram;
+    GLuint currentProgram = 0;
+    gfx::Vec3f eye{};
     GLuint overlayProgram = 0;
     GLint uViewport = -1;
     GLuint overlayVao = 0, overlayVbo = 0;
@@ -262,6 +354,40 @@ struct GlRenderer::Impl {
         return program;
     }
 
+    MeshProgram makeMeshProgram(const char* vertex) {
+        MeshProgram p;
+        p.id = link(vertex, MeshFragment);
+        auto at = [&](const char* name) { return gl.GetUniformLocation(p.id, name); };
+        p.viewProjection = at("uViewProjection");
+        p.model = at("uModel");
+        p.color = at("uColor");
+        p.emissive = at("uEmissive");
+        p.lightDirection = at("uLightDirection");
+        p.joints = at("uJoints");
+        p.lit = at("uLit");
+        p.eye = at("uEye");
+        p.ambient = at("uAmbient");
+        p.sunDirection = at("uSunDirection");
+        p.sunColor = at("uSunColor");
+        p.fogColor = at("uFogColor");
+        p.fogDensity = at("uFogDensity");
+        p.fogFalloff = at("uFogFalloff");
+        p.exposure = at("uExposure");
+        p.pointCount = at("uPointCount");
+        p.vignette = at("uVignette");
+        p.viewport = at("uViewport");
+        p.pointPosition = at("uPointPosition");
+        p.pointColor = at("uPointColor");
+        p.pointRadius = at("uPointRadius");
+        return p;
+    }
+
+    void use(const MeshProgram& p) {
+        if (currentProgram == p.id) return;
+        gl.UseProgram(p.id);
+        currentProgram = p.id;
+    }
+
     void addTriangle(OverlayVertexData a, OverlayVertexData b, OverlayVertexData c) {
         overlay.push_back(a);
         overlay.push_back(b);
@@ -273,12 +399,8 @@ GlRenderer::GlRenderer(Loader load) : impl_(std::make_unique<Impl>(load)) {
     auto& d = *impl_;
     auto& gl = d.gl;
 
-    d.meshProgram = d.link(MeshVertex, MeshFragment);
-    d.uViewProjection = gl.GetUniformLocation(d.meshProgram, "uViewProjection");
-    d.uModel = gl.GetUniformLocation(d.meshProgram, "uModel");
-    d.uColor = gl.GetUniformLocation(d.meshProgram, "uColor");
-    d.uEmissive = gl.GetUniformLocation(d.meshProgram, "uEmissive");
-    d.uLightDirection = gl.GetUniformLocation(d.meshProgram, "uLightDirection");
+    d.meshProgram = d.makeMeshProgram(MeshVertex);
+    d.skinnedProgram = d.makeMeshProgram(SkinnedVertex);
 
     d.overlayProgram = d.link(OverlayVertex, OverlayFragment);
     d.uViewport = gl.GetUniformLocation(d.overlayProgram, "uViewport");
@@ -314,7 +436,8 @@ GlRenderer::~GlRenderer() {
     }
     d.gl.DeleteBuffers(1, &d.overlayVbo);
     d.gl.DeleteVertexArrays(1, &d.overlayVao);
-    d.gl.DeleteProgram(d.meshProgram);
+    d.gl.DeleteProgram(d.meshProgram.id);
+    d.gl.DeleteProgram(d.skinnedProgram.id);
     d.gl.DeleteProgram(d.overlayProgram);
 }
 
@@ -359,21 +482,112 @@ void GlRenderer::beginFrame(int width, int height, Color clear, const gfx::Camer
     gl.Enable(GL_BLEND);
     gl.Enable(GL_MULTISAMPLE);
 
-    gl.UseProgram(d.meshProgram);
-    gl.UniformMatrix4fv(d.uViewProjection, 1, GL_FALSE, d.viewProjection.m.data());
+    d.eye = camera.eye;
     const gfx::Vec3f light = gfx::normalize({0.45f, 1.0f, 0.2f});
-    gl.Uniform3f(d.uLightDirection, light.x, light.y, light.z);
+    for (const Impl::MeshProgram* p : {&d.skinnedProgram, &d.meshProgram}) {
+        gl.UseProgram(p->id);
+        gl.UniformMatrix4fv(p->viewProjection, 1, GL_FALSE, d.viewProjection.m.data());
+        gl.Uniform3f(p->lightDirection, light.x, light.y, light.z);
+        gl.Uniform3f(p->eye, camera.eye.x, camera.eye.y, camera.eye.z);
+        gl.Uniform1i(p->lit, 0);
+    }
+    d.currentProgram = d.meshProgram.id;
+}
+
+void GlRenderer::setLighting(const gfx::Lighting& lighting) {
+    auto& d = *impl_;
+    auto& gl = d.gl;
+    const int count = std::min<int>(static_cast<int>(lighting.points.size()), gfx::Lighting::MaxPointLights);
+    std::vector<float> positions, colors, radii;
+    for (int i = 0; i < count; i++) {
+        const gfx::PointLight& p = lighting.points[static_cast<size_t>(i)];
+        positions.insert(positions.end(), {p.position.x, p.position.y, p.position.z});
+        colors.insert(colors.end(), {p.color.x * p.intensity, p.color.y * p.intensity, p.color.z * p.intensity});
+        radii.push_back(p.radius);
+    }
+    const gfx::Vec3f sun = gfx::normalize(lighting.sunDirection);
+    for (const Impl::MeshProgram* p : {&d.skinnedProgram, &d.meshProgram}) {
+        gl.UseProgram(p->id);
+        gl.Uniform1i(p->lit, 1);
+        gl.Uniform3f(p->ambient, lighting.ambient.x, lighting.ambient.y, lighting.ambient.z);
+        gl.Uniform3f(p->sunDirection, sun.x, sun.y, sun.z);
+        gl.Uniform3f(p->sunColor, lighting.sunColor.x, lighting.sunColor.y, lighting.sunColor.z);
+        gl.Uniform3f(p->fogColor, lighting.fogColor.x, lighting.fogColor.y, lighting.fogColor.z);
+        gl.Uniform1f(p->fogDensity, lighting.fogDensity);
+        gl.Uniform1f(p->fogFalloff, lighting.fogHeightFalloff);
+        gl.Uniform1f(p->exposure, lighting.exposure);
+        gl.Uniform1f(p->vignette, lighting.vignette);
+        gl.Uniform2f(p->viewport, static_cast<float>(d.width), static_cast<float>(d.height));
+        gl.Uniform1i(p->pointCount, count);
+        if (count > 0) {
+            gl.Uniform3fv(p->pointPosition, count, positions.data());
+            gl.Uniform3fv(p->pointColor, count, colors.data());
+            gl.Uniform1fv(p->pointRadius, count, radii.data());
+        }
+    }
+    d.currentProgram = d.meshProgram.id;
+}
+
+MeshId GlRenderer::uploadSkinnedMesh(const gfx::SkinnedMeshData& mesh) {
+    auto& d = *impl_;
+    auto& gl = d.gl;
+    GpuMesh m;
+    m.skinned = true;
+    m.indexCount = static_cast<GLsizei>(mesh.indices.size());
+    gl.GenVertexArrays(1, &m.vao);
+    gl.GenBuffers(1, &m.vbo);
+    gl.GenBuffers(1, &m.ebo);
+    gl.BindVertexArray(m.vao);
+    gl.BindBuffer(GL_ARRAY_BUFFER, m.vbo);
+    gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh.vertices.size() * sizeof(gfx::SkinnedVertex)), mesh.vertices.data(), GL_STATIC_DRAW);
+    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ebo);
+    gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh.indices.size() * sizeof(uint32_t)), mesh.indices.data(), GL_STATIC_DRAW);
+    const auto stride = static_cast<GLsizei>(sizeof(gfx::SkinnedVertex));
+    gl.EnableVertexAttribArray(0);
+    gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void*>(offsetof(gfx::SkinnedVertex, position)));
+    gl.EnableVertexAttribArray(1);
+    gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void*>(offsetof(gfx::SkinnedVertex, normal)));
+    gl.EnableVertexAttribArray(2);
+    gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, reinterpret_cast<const void*>(offsetof(gfx::SkinnedVertex, color)));
+    gl.EnableVertexAttribArray(3);
+    gl.VertexAttribPointer(3, 1, GL_UNSIGNED_BYTE, GL_FALSE, stride, reinterpret_cast<const void*>(offsetof(gfx::SkinnedVertex, joint)));
+    gl.BindVertexArray(0);
+    d.meshes.push_back(m);
+    return static_cast<MeshId>(d.meshes.size() - 1);
+}
+
+void GlRenderer::drawSkinned(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color tint, float emissive) {
+    auto& d = *impl_;
+    if (mesh >= d.meshes.size() || !d.meshes[mesh].skinned || joints.empty()) return;
+    const GpuMesh& m = d.meshes[mesh];
+    d.use(d.skinnedProgram);
+    const auto count = static_cast<GLsizei>(std::min<size_t>(joints.size(), MaxJoints));
+    d.gl.UniformMatrix4fv(d.skinnedProgram.joints, count, GL_FALSE, joints.data()->m.data());
+    d.gl.DepthMask(tint.a == 255 ? GL_TRUE : GL_FALSE);
+    d.gl.UniformMatrix4fv(d.skinnedProgram.model, 1, GL_FALSE, model.m.data());
+    d.gl.Uniform4f(d.skinnedProgram.color, channel(tint.r), channel(tint.g), channel(tint.b), channel(tint.a));
+    d.gl.Uniform1f(d.skinnedProgram.emissive, emissive);
+    d.gl.BindVertexArray(m.vao);
+    d.gl.DrawElements(GL_TRIANGLES, m.indexCount, GL_UNSIGNED_INT, nullptr);
+}
+
+void GlRenderer::drawSkinnedSilhouette(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color color) {
+    auto& d = *impl_;
+    d.gl.DepthFunc(GL_GREATER);
+    drawSkinned(mesh, model, joints, {color.r, color.g, color.b, color.a == 255 ? uint8_t{254} : color.a}, 1);
+    d.gl.DepthFunc(GL_LEQUAL);
 }
 
 void GlRenderer::drawMesh(MeshId mesh, const gfx::Mat4& model, Color color, float emissive) {
     auto& d = *impl_;
-    if (mesh >= d.meshes.size()) return;
+    if (mesh >= d.meshes.size() || d.meshes[mesh].skinned) return;
     const GpuMesh& m = d.meshes[mesh];
+    d.use(d.meshProgram);
     // Translucent surfaces (shadows, markers) test depth but do not occlude what comes later.
     d.gl.DepthMask(color.a == 255 ? GL_TRUE : GL_FALSE);
-    d.gl.UniformMatrix4fv(d.uModel, 1, GL_FALSE, model.m.data());
-    d.gl.Uniform4f(d.uColor, channel(color.r), channel(color.g), channel(color.b), channel(color.a));
-    d.gl.Uniform1f(d.uEmissive, emissive);
+    d.gl.UniformMatrix4fv(d.meshProgram.model, 1, GL_FALSE, model.m.data());
+    d.gl.Uniform4f(d.meshProgram.color, channel(color.r), channel(color.g), channel(color.b), channel(color.a));
+    d.gl.Uniform1f(d.meshProgram.emissive, emissive);
     d.gl.BindVertexArray(m.vao);
     d.gl.DrawElements(GL_TRIANGLES, m.indexCount, GL_UNSIGNED_INT, nullptr);
 }
@@ -415,6 +629,7 @@ void GlRenderer::finishFrame() {
         gl.Disable(GL_DEPTH_TEST);
         gl.Disable(GL_CULL_FACE);
         gl.UseProgram(d.overlayProgram);
+        d.currentProgram = d.overlayProgram;
         gl.Uniform2f(d.uViewport, static_cast<float>(d.width), static_cast<float>(d.height));
         gl.BindVertexArray(d.overlayVao);
         gl.BindBuffer(GL_ARRAY_BUFFER, d.overlayVbo);

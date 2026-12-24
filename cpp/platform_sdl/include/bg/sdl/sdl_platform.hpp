@@ -36,6 +36,10 @@ public:
     void beginFrame(Color clear, const gfx::Camera& camera) override;
     void drawMesh(MeshId mesh, const gfx::Mat4& model, Color color, float emissive) override;
     void drawSilhouette(MeshId mesh, const gfx::Mat4& model, Color color) override;
+    MeshId uploadSkinnedMesh(const gfx::SkinnedMeshData& mesh) override;
+    void drawSkinned(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color tint, float emissive) override;
+    void drawSkinnedSilhouette(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color color) override;
+    void setLighting(const gfx::Lighting& lighting) override;
     void fillRect(float x, float y, float width, float height, Color color) override;
     void fillCircle(float centerX, float centerY, float radius, Color color) override;
     void endFrame() override;

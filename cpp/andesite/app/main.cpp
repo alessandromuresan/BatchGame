@@ -51,6 +51,7 @@ debugging:
   --no-vsync          do not pace frames to the display
   --walk X,Y          the local hero clicks this hub-local point once connected (visual checks)
   --autoplay SEED     a bot plays the windowed client (visual checks; pointer in world units)
+  --spawn A,B,...      with --start-region: these enemies appear around the first hero
   --start-region N    heroes join in region N with every skill (pass it to replay-server too)
 --record NAME writes NAME.server.bgj and/or NAME.client.bgj
 )";
@@ -70,6 +71,7 @@ struct Options {
     bool vsync = true;
     std::optional<andesite::Point> walk;
     int startRegion = 0;
+    std::vector<std::string> spawn;
     std::optional<uint32_t> autoplay;
 
     std::optional<std::string> journalPath(const char* role) const {
@@ -102,6 +104,14 @@ Options parse(int argc, char** argv) {
         else if (arg == "--screenshot") o.screenshot = value();
         else if (arg == "--no-vsync") o.vsync = false;
         else if (arg == "--start-region") o.startRegion = std::stoi(value());
+        else if (arg == "--spawn") {
+            std::string list = value();
+            for (size_t at = 0; at <= list.size();) {
+                const size_t comma = std::min(list.find(',', at), list.size());
+                if (comma > at) o.spawn.push_back(list.substr(at, comma - at));
+                at = comma + 1;
+            }
+        }
         else if (arg == "--autoplay") o.autoplay = static_cast<uint32_t>(std::stoul(value()));
         else if (arg == "--walk") {
             const std::string v = value();
@@ -150,9 +160,11 @@ std::unique_ptr<std::ofstream> openJournal(const std::optional<std::string>& pat
 /// One server: ledger -> generic server -> game simulation.
 class ServerMachine {
 public:
-    ServerMachine(const andesite::GameData& data, uint32_t seed, bg::IEventSource& source, bg::IPacketSender& sender, bool verbose, int startRegion = 0)
+    ServerMachine(const andesite::GameData& data, uint32_t seed, bg::IEventSource& source, bg::IPacketSender& sender, bool verbose, int startRegion = 0,
+                  std::vector<std::string> spawn = {})
         : simulation(data, seed), server(sender, simulation), source_(source) {
         simulation.setStartRegion(startRegion);
+        simulation.setStartSpawns(std::move(spawn));
         if (!verbose) return;
         server.log = [](const std::string& message) { std::cout << "[server] " << message << "\n"; };
         simulation.onTickCompleted = [this](int tick, const andesite::GameEvents& events) {
@@ -200,12 +212,25 @@ struct ClientParts {
     }
 };
 
+/// The character meshes and animations, loaded once for the windowed client (bots draw nothing).
+std::string assetsDir;
+andesite::CharacterArt* sharedArt() {
+    static std::unique_ptr<andesite::CharacterArt> art;
+    if (!art) {
+        art = std::make_unique<andesite::CharacterArt>(assetsDir);
+        if (!art->available()) std::cout << "[client] no character art in " << assetsDir << ": drawing capsules" << (art->error().empty() ? "" : " (" + art->error() + ")") << "\n";
+    }
+    return art.get();
+}
+
 /// One client: ledger -> controller -> generic client -> client game -> (optional) window.
 class ClientMachine {
 public:
     ClientMachine(ClientParts& parts, bg::IClock& clock, bg::IEventSource& source, bg::IPacketSender& sender, bg::sdl::SdlPlatform* window, bool replay)
         : parts_(parts), client_(sender, parts.controller, parts.game, Config::TicksPerSecond), clock_(clock), source_(source), window_(window),
-          replay_(replay) {}
+          replay_(replay) {
+        if (window != nullptr) parts.view.setArt(sharedArt());
+    }
     ~ClientMachine() { client_.disconnect(); }
     ClientMachine(const ClientMachine&) = delete;
     ClientMachine& operator=(const ClientMachine&) = delete;
@@ -251,6 +276,25 @@ private:
     }
 
     ClientParts& parts_;
+
+public:
+    /// What the client sees (visual checks: printed with the screenshot).
+    void describe(std::ostream& out) const {
+        const andesite::Snapshot* s = parts_.game.latest();
+        if (s == nullptr || !parts_.game.hasPrediction()) return;
+        const auto at = andesite::Motion<S>::toPoint(parts_.game.localHero().position);
+        int living = 0, near = 0;
+        for (const auto& e : s->enemies) {
+            if (e.dead) continue;
+            living++;
+            const int64_t dx = e.x / 16 - at.x, dy = e.y / 16 - at.y;
+            near += dx * dx + dy * dy < 1500 * 1500 ? 1 : 0;
+        }
+        out << "[client] region " << int(parts_.game.localHero().region) << " at " << at.x << "," << at.y << ": " << living << " enemies, " << near
+            << " within 1500, " << s->projectiles.size() << " projectiles, " << s->effects.size() << " effects\n";
+    }
+
+private:
     bg::GameClient<HeroCommand> client_;
     bg::IClock& clock_;
     bg::IEventSource& source_;
@@ -290,9 +334,10 @@ struct LiveServer {
     bg::LiveEventSource source;
     ServerMachine machine;
 
-    LiveServer(const andesite::GameData& data, uint32_t seed, bg::IClock& clock, uint16_t port, const std::optional<std::string>& journalPath, int startRegion)
+    LiveServer(const andesite::GameData& data, uint32_t seed, bg::IClock& clock, uint16_t port, const std::optional<std::string>& journalPath, int startRegion,
+               std::vector<std::string> spawn)
         : transport(bg::os::UdpTransport::listen(port)), journal(openJournal(journalPath)), source(clock, {&transport}, journal.get()),
-          machine(data, seed, source, transport, true, startRegion) {}
+          machine(data, seed, source, transport, true, startRegion, std::move(spawn)) {}
 };
 
 struct LiveClient {
@@ -334,14 +379,17 @@ template <class BeforeClient>
 void runFrames(const Options& o, ClientMachine& client, bg::sdl::SdlPlatform& window, BeforeClient beforeClient) {
     for (int frame = 0; o.frames == 0 || frame < o.frames; frame++) {
         beforeClient();
-        if (o.screenshot && o.frames > 0 && frame == o.frames - 1) window.requestScreenshot(*o.screenshot);
+        if (o.screenshot && o.frames > 0 && frame == o.frames - 1) {
+            window.requestScreenshot(*o.screenshot);
+            client.describe(std::cout);
+        }
         if (!client.step()) break;
     }
 }
 
 int runHost(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
-    LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"), o.startRegion);
+    LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"), o.startRegion, o.spawn);
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - host :" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
     LiveClient client(data, clock, "127.0.0.1", o.port, &window, o.journalPath("client"), o.autoplay, o.walk);
     auto bots = makeBots(data, clock, o.port, o.bots);
@@ -359,7 +407,7 @@ std::atomic<bool> stopRequested{false};
 
 int runServer(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
-    LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"), o.startRegion);
+    LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"), o.startRegion, o.spawn);
     auto bots = makeBots(data, clock, o.port, o.bots);
     std::signal(SIGINT, [](int) { stopRequested = true; });
     std::cout << "[server] listening on UDP " << o.port << ", world seed " << o.seed << ", Ctrl+C to stop" << std::endl;
@@ -386,7 +434,7 @@ int replayServer(const Options& o, const andesite::GameData& data) {
     std::ifstream in(o.requireFile(), std::ios::binary);
     if (!in) throw std::runtime_error("cannot read " + o.requireFile());
     bg::ReplayEventSource source(in);
-    ServerMachine server(data, o.seed, source, bg::NullPacketSender::instance(), true, o.startRegion);
+    ServerMachine server(data, o.seed, source, bg::NullPacketSender::instance(), true, o.startRegion, o.spawn);
     while (server.step()) {
     }
     std::cout << "[server] final: " << server.summary() << "\n";
@@ -411,7 +459,9 @@ int replayClient(const Options& o, const andesite::GameData& data) {
 int main(int argc, char** argv) {
     try {
         const Options o = parse(argc, argv);
-        andesite::GameData data = andesite::GameData::load(findDataDir(o, argv[0]));
+        const std::string dataDir = findDataDir(o, argv[0]);
+        assetsDir = (std::filesystem::path(dataDir).parent_path() / "assets").string();
+        andesite::GameData data = andesite::GameData::load(dataDir);
         data.setDemoActive(o.demo);
         if (o.mode == "host") return runHost(o, data);
         if (o.mode == "server") return runServer(o, data);

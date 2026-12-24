@@ -142,6 +142,18 @@ void SdlPlatform::drawMesh(MeshId mesh, const gfx::Mat4& model, Color color, flo
 
 void SdlPlatform::drawSilhouette(MeshId mesh, const gfx::Mat4& model, Color color) { gl_->drawSilhouette(mesh, model, color); }
 
+MeshId SdlPlatform::uploadSkinnedMesh(const gfx::SkinnedMeshData& mesh) { return gl_->uploadSkinnedMesh(mesh); }
+
+void SdlPlatform::drawSkinned(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color tint, float emissive) {
+    gl_->drawSkinned(mesh, model, joints, tint, emissive);
+}
+
+void SdlPlatform::drawSkinnedSilhouette(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color color) {
+    gl_->drawSkinnedSilhouette(mesh, model, joints, color);
+}
+
+void SdlPlatform::setLighting(const gfx::Lighting& lighting) { gl_->setLighting(lighting); }
+
 void SdlPlatform::fillRect(float x, float y, float width, float height, Color color) { gl_->fillRect(x, y, width, height, color); }
 
 void SdlPlatform::fillCircle(float centerX, float centerY, float radius, Color color) { gl_->fillCircle(centerX, centerY, radius, color); }

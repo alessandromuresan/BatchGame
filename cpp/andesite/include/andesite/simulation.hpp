@@ -132,6 +132,13 @@ public:
         if (startRegion_ > 0 && startRegion_ < world_.regionCount()) {
             teleport(playerId, startRegion_, world_.region(startRegion_).arrival);
             for (auto& rank : h.ranks) rank = std::max<uint8_t>(rank, 1);
+            const Point at = world_.region(startRegion_).arrival;
+            for (size_t i = 0; i < startSpawns_.size(); i++) {
+                const S radians = O::divInt(O::mulInt(O::pi(), static_cast<int>(i) * 360 / static_cast<int>(startSpawns_.size()) + 20), 180);
+                const Point spot{at.x + O::floorToInt(O::mulInt(O::cos(radians), 550)), at.y + O::floorToInt(O::mulInt(O::sin(radians), 550))};
+                spawnArchetype(data_.characterIndex(startSpawns_[i]), startRegion_, spot, num(1), 1, false, 0, false);
+            }
+            startSpawns_.clear();
         }
         if (messages_ != nullptr) {
             Welcome w;
@@ -306,6 +313,8 @@ public:
     /// Debugging: heroes join at this region's arrival point instead of the hub (and learn
     /// every skill). Part of the setup, like the seed: a replay needs the same value.
     void setStartRegion(int region) { startRegion_ = region; }
+    /// Debugging: when the first hero joins there, these enemies appear around it.
+    void setStartSpawns(std::vector<std::string> ids) { startSpawns_ = std::move(ids); }
     void hurtHero(int playerId, int amount) { damageHero(playerId, O::fromInt(amount), -1); }
     void hurtEnemy(uint16_t id, int amount, int killer = -1) {
         if (Enemy<S>* e = findEnemy(id)) damageEnemy(*e, O::fromInt(amount), killer);
@@ -1082,6 +1091,7 @@ private:
     std::vector<int> regionOccupiedAt_;
     uint16_t nextId_ = 0;
     int startRegion_ = 0;
+    std::vector<std::string> startSpawns_;
     GameEvents events_;
     bg::IMessageSender* messages_ = nullptr;
     int tick_ = 0;

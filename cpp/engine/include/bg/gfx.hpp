@@ -101,6 +101,47 @@ struct MeshData {
     std::vector<uint32_t> indices; // triangles
 };
 
+/// A vertex rigidly bound to one joint (PS1-style skinning): the joint's matrix moves it.
+struct SkinnedVertex {
+    Vec3f position;
+    Vec3f normal;
+    uint8_t color[4] = {255, 255, 255, 255}; // sRGB-encoded
+    uint8_t joint = 0;
+    uint8_t pad[3] = {0, 0, 0};
+};
+
+struct SkinnedMeshData {
+    std::vector<SkinnedVertex> vertices;
+    std::vector<uint32_t> indices;
+};
+
+struct PointLight {
+    Vec3f position;
+    Vec3f color{1, 1, 1}; // linear
+    float intensity = 0;  // candela
+    float radius = 1000;  // attenuation radius, world units
+};
+
+/// A scene lit the way UE lights it, roughly: Lambertian surfaces, a directional light and
+/// inverse-square point lights (illuminance in lux, 100 world units to the metre), exponential
+/// height fog, a fixed exposure and a filmic tone curve. Colours given to draw calls are the
+/// surfaces' albedo (sRGB-encoded); emissive surfaces show their colour as it is.
+struct Lighting {
+    static constexpr int MaxPointLights = 32;
+    Vec3f ambient{};           // lux from all around
+    Vec3f sunDirection{0, 1, 0}; // toward the light
+    Vec3f sunColor{};          // colour * lux
+    Vec3f fogColor{};          // linear inscattered radiance
+    float fogDensity = 0;      // as UE's FogDensity
+    float fogHeightFalloff = 0.2f;
+    float exposure = 1;
+    float vignette = 0; // as UE's VignetteIntensity
+    std::vector<PointLight> points; // the first MaxPointLights are used
+
+    /// A linear radiance as the display shows it (exposure, tone curve, sRGB): clear colours.
+    Vec3f display(Vec3f radiance) const;
+};
+
 /// Unit primitives; place them with a model matrix.
 namespace meshes {
 MeshData box();                                  // -0.5..0.5 on every axis

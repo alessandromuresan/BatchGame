@@ -3,6 +3,7 @@
 // into the simulation.
 #include <algorithm>
 #include <cstdint>
+#include <span>
 
 #include "bg/gfx.hpp"
 
@@ -41,6 +42,16 @@ public:
     /// Flat colour only where the mesh is hidden behind something already drawn (x-ray
     /// silhouettes). Draw it after the occluders.
     virtual void drawSilhouette(MeshId mesh, const gfx::Mat4& model, Color color) = 0;
+
+    /// Skinned meshes: drawn with one matrix per joint (model space), times `model`. Vertex
+    /// colours are multiplied by `tint`.
+    virtual MeshId uploadSkinnedMesh(const gfx::SkinnedMeshData& mesh) = 0;
+    virtual void drawSkinned(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color tint, float emissive) = 0;
+    virtual void drawSkinnedSilhouette(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color color) = 0;
+
+    /// Switches this frame's meshes to physically based lighting (call after beginFrame).
+    /// Without it, meshes get the plain look: one fixed light, colours as given.
+    virtual void setLighting(const gfx::Lighting& lighting) = 0;
 
     virtual void fillRect(float x, float y, float width, float height, Color color) = 0;
     virtual void fillCircle(float centerX, float centerY, float radius, Color color) = 0;

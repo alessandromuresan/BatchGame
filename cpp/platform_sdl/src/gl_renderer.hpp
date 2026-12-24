@@ -23,6 +23,10 @@ public:
     void beginFrame(int width, int height, Color clear, const gfx::Camera& camera);
     void drawMesh(MeshId mesh, const gfx::Mat4& model, Color color, float emissive);
     void drawSilhouette(MeshId mesh, const gfx::Mat4& model, Color color);
+    MeshId uploadSkinnedMesh(const gfx::SkinnedMeshData& mesh);
+    void drawSkinned(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color tint, float emissive);
+    void drawSkinnedSilhouette(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color color);
+    void setLighting(const gfx::Lighting& lighting);
     void fillRect(float x, float y, float width, float height, Color color);
     void fillCircle(float centerX, float centerY, float radius, Color color);
     /// Draws the overlay. Call before swapping buffers.

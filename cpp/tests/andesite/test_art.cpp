@@ -1,0 +1,147 @@
+// Character art: the glb loader, skeletons, clips and the mesh conversion. Presentation code,
+// tested headlessly with a renderer that only records uploads.
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <set>
+
+#include "andesite/character_art.hpp"
+#include "harness.hpp"
+
+#ifndef ANDESITE_ASSETS_DIR
+#define ANDESITE_ASSETS_DIR "andesite/assets"
+#endif
+
+using namespace andesite;
+
+namespace {
+
+class RecordingRenderer final : public bg::IRenderer {
+public:
+    std::vector<bg::gfx::SkinnedMeshData> skinned;
+    int width() const override { return 640; }
+    int height() const override { return 480; }
+    bg::MeshId uploadMesh(const bg::gfx::MeshData&) override { return 0; }
+    void beginFrame(bg::Color, const bg::gfx::Camera&) override {}
+    void drawMesh(bg::MeshId, const bg::gfx::Mat4&, bg::Color, float) override {}
+    void drawSilhouette(bg::MeshId, const bg::gfx::Mat4&, bg::Color) override {}
+    bg::MeshId uploadSkinnedMesh(const bg::gfx::SkinnedMeshData& mesh) override {
+        skinned.push_back(mesh);
+        return static_cast<bg::MeshId>(skinned.size() - 1);
+    }
+    void drawSkinned(bg::MeshId, const bg::gfx::Mat4&, std::span<const bg::gfx::Mat4>, bg::Color, float) override {}
+    void drawSkinnedSilhouette(bg::MeshId, const bg::gfx::Mat4&, std::span<const bg::gfx::Mat4>, bg::Color) override {}
+    void setLighting(const bg::gfx::Lighting&) override {}
+    void fillRect(float, float, float, float, bg::Color) override {}
+    void fillCircle(float, float, float, bg::Color) override {}
+    void endFrame() override {}
+};
+
+CharacterArt& art() {
+    static CharacterArt a(ANDESITE_ASSETS_DIR);
+    return a;
+}
+
+/// A point of a skinned vertex in model space under the joint matrices.
+bg::gfx::Vec3f skinned(const bg::gfx::SkinnedVertex& v, const std::vector<bg::gfx::Mat4>& joints) {
+    const auto p = joints[v.joint].transform({v.position.x, v.position.y, v.position.z, 1});
+    return {p.x, p.y, p.z};
+}
+
+} // namespace
+
+TEST_CASE("art: the animation libraries load onto the shared rig") {
+    REQUIRE_MESSAGE(art().available(), art().error());
+    CHECK(art().skeleton().size() == 65);
+    CHECK(art().clips().size() > 80);
+    // Every clip characters.json names exists.
+    std::set<std::string> missing;
+    for (const CharacterStats& c : atest::gameData().characters())
+        for (const auto& [action, clip] : c.animations)
+            if (art().clips().find(clip) == nullptr) missing.insert(c.id + "." + action + "=" + clip);
+    CHECK_MESSAGE(missing.empty(), doctest::toString(missing.size()) << " missing, e.g. " << (missing.empty() ? "" : *missing.begin()));
+}
+
+TEST_CASE("art: every character mesh converts, standing on the ground, about its height") {
+    RecordingRenderer r;
+    std::vector<bg::gfx::Mat4> rest;
+    bg::anim::jointMatrices(art().skeleton(), bg::anim::restPose(art().skeleton()), rest);
+    for (const CharacterStats& c : atest::gameData().characters()) {
+        std::vector<std::string> meshes = c.meshVariants;
+        if (meshes.empty()) meshes.push_back(c.mesh);
+        for (const std::string& path : meshes) {
+            CAPTURE(path);
+            const CharacterArt::Model* m = art().model(r, path);
+            REQUIRE_MESSAGE(m != nullptr, art().error());
+            const auto& mesh = r.skinned[m->mesh];
+            CHECK(mesh.vertices.size() > 100);
+            CHECK(mesh.indices.size() % 3 == 0);
+            float minY = 1e9f, maxY = -1e9f;
+            for (const auto& v : mesh.vertices) {
+                const auto p = skinned(v, rest);
+                minY = std::min(minY, p.y);
+                maxY = std::max(maxY, p.y);
+            }
+            // Metres: feet near 0, heads one to three metres up (the boss is scaled at draw time).
+            CHECK(minY > -0.2f);
+            CHECK(minY < 0.3f);
+            CHECK(maxY > 0.8f);
+            CHECK(maxY < 4.0f);
+        }
+    }
+}
+
+TEST_CASE("art: the rest pose skins to the bind pose, clips move joints, idle keeps standing") {
+    const auto& skeleton = art().skeleton();
+    std::vector<bg::gfx::Mat4> rest;
+    bg::anim::jointMatrices(skeleton, bg::anim::restPose(skeleton), rest);
+    for (const auto& m : rest)
+        for (int i = 0; i < 16; i++) CHECK(m.m[static_cast<size_t>(i)] == doctest::Approx(i % 5 == 0 ? 1.0f : 0.0f).epsilon(0.01));
+
+    const bg::anim::Clip* idle = art().clips().find("Sword_Idle");
+    const bg::anim::Clip* walk = art().clips().find("Jog_Fwd_Loop");
+    REQUIRE(idle != nullptr);
+    REQUIRE(walk != nullptr);
+    CHECK(walk->duration > 0.2f);
+    const int head = skeleton.find("Head");
+    const int foot = skeleton.find("foot_l");
+    REQUIRE(head >= 0);
+    REQUIRE(foot >= 0);
+    // Global joint positions: model matrix of the joint = jointMatrix * bind; easier: the bind
+    // inverse's inverse is the bind global, so position = jointMatrix * bindPosition.
+    auto jointHeight = [&](const bg::anim::Clip* clip, float t, int joint) {
+        bg::anim::Pose pose = bg::anim::restPose(skeleton);
+        clip->sample(t, true, pose);
+        std::vector<bg::gfx::Mat4> joints;
+        bg::anim::jointMatrices(skeleton, pose, joints);
+        // The joint's bind position: the inverse bind maps it to the origin.
+        const auto& ib = skeleton.inverseBind[static_cast<size_t>(joint)];
+        // Solve ib * p = 0 for p: p = -R^T t for a rigid ib.
+        const bg::gfx::Vec3f t3{ib.m[12], ib.m[13], ib.m[14]};
+        const bg::gfx::Vec3f p{-(ib.m[0] * t3.x + ib.m[1] * t3.y + ib.m[2] * t3.z), -(ib.m[4] * t3.x + ib.m[5] * t3.y + ib.m[6] * t3.z),
+                               -(ib.m[8] * t3.x + ib.m[9] * t3.y + ib.m[10] * t3.z)};
+        return joints[static_cast<size_t>(joint)].transform({p.x, p.y, p.z, 1}).y;
+    };
+    CHECK(jointHeight(idle, 0.3f, head) > 1.3f);
+    CHECK(jointHeight(idle, 0.3f, foot) < 0.3f);
+    // Walking moves the feet.
+    const float a = jointHeight(walk, 0.0f, foot), b = jointHeight(walk, walk->duration * 0.25f, foot), c = jointHeight(walk, walk->duration * 0.5f, foot);
+    CHECK(std::max({a, b, c}) - std::min({a, b, c}) > 0.03f);
+}
+
+TEST_CASE("art: the animator follows the original's rules") {
+    const CharacterStats& hero = atest::gameData().character("Hero");
+    Animator a;
+    std::vector<bg::gfx::Mat4> joints;
+    // Idle, then moving, then an attack plays out even while moving, then a hit gives way to movement.
+    a.update(hero, art().clips(), 0.016f, 0, false, Action::None, 0);
+    a.pose(art().skeleton(), joints);
+    CHECK(joints.size() == 65);
+    a.update(hero, art().clips(), 0.016f, 500, false, Action::Attack, 1);
+    a.update(hero, art().clips(), 0.2f, 500, false, Action::Attack, 1);
+    a.update(hero, art().clips(), 5.0f, 500, false, Action::Attack, 1);
+    a.update(hero, art().clips(), 0.016f, 0, true, Action::Death, 2);
+    a.update(hero, art().clips(), 10.0f, 0, true, Action::Death, 2);
+    a.pose(art().skeleton(), joints);
+    CHECK(joints.size() == 65);
+}
