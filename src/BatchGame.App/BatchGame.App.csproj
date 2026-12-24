@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\BatchGame.Engine\BatchGame.Engine.csproj" />
+    <ProjectReference Include="..\BatchGame.Platform.Sdl\BatchGame.Platform.Sdl.csproj" />
+    <ProjectReference Include="..\BatchGame.Platform.Os\BatchGame.Platform.Os.csproj" />
+    <ProjectReference Include="..\BatchGame.Shooter\BatchGame.Shooter.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

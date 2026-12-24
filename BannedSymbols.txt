@@ -1,0 +1,9 @@
+T:System.Diagnostics.Stopwatch;Simulation code reads time from the ledger (FrameEventBuffer.FrameTime), never from the OS
+P:System.DateTime.Now;Simulation code reads time from the ledger (FrameEventBuffer.FrameTime), never from the OS
+P:System.DateTime.UtcNow;Simulation code reads time from the ledger (FrameEventBuffer.FrameTime), never from the OS
+P:System.DateTimeOffset.Now;Simulation code reads time from the ledger (FrameEventBuffer.FrameTime), never from the OS
+P:System.DateTimeOffset.UtcNow;Simulation code reads time from the ledger (FrameEventBuffer.FrameTime), never from the OS
+P:System.Environment.TickCount;Simulation code reads time from the ledger (FrameEventBuffer.FrameTime), never from the OS
+P:System.Environment.TickCount64;Simulation code reads time from the ledger (FrameEventBuffer.FrameTime), never from the OS
+T:System.Random;Use GameRng: seeded, and part of the simulation state
+M:System.Guid.NewGuid;Non-deterministic: derive ids from simulation state instead

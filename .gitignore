@@ -1,0 +1,7 @@
+bin/
+obj/
+*.bgj
+*.png
+.vs/
+*.user
+TestResults/
