@@ -1,0 +1,38 @@
+#pragma once
+// OpenGL 3.3 core implementation of the drawing half of IRenderer. Internal to bg_platform_sdl:
+// it knows nothing about SDL (functions come from a loader callback) and nothing outside this
+// library knows about OpenGL.
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "bg/render.hpp"
+
+namespace bg::sdl {
+
+class GlRenderer {
+public:
+    using Loader = void* (*)(const char* name);
+
+    explicit GlRenderer(Loader load);
+    ~GlRenderer();
+    GlRenderer(const GlRenderer&) = delete;
+    GlRenderer& operator=(const GlRenderer&) = delete;
+
+    MeshId uploadMesh(const gfx::MeshData& mesh);
+    void beginFrame(int width, int height, Color clear, const gfx::Camera& camera);
+    void drawMesh(MeshId mesh, const gfx::Mat4& model, Color color, float emissive);
+    void drawSilhouette(MeshId mesh, const gfx::Mat4& model, Color color);
+    void fillRect(float x, float y, float width, float height, Color color);
+    void fillCircle(float centerX, float centerY, float radius, Color color);
+    /// Draws the overlay. Call before swapping buffers.
+    void finishFrame();
+    /// The finished frame as top-down BGRA rows (call after finishFrame, before swapping).
+    std::vector<uint8_t> readPixelsBgra() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace bg::sdl

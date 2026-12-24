@@ -56,8 +56,8 @@ template <bg::SimScalar S>
 class ClientMachine {
 public:
     ClientMachine(shooter::ShooterClientGame<S>& game, bg::IClock& clock, bg::IEventSource& source, bg::IPacketSender& sender,
-                  bg::sdl::SdlPlatform* window, bool replay)
-        : game_(game), client_(sender, mapper_, game, shooter::Config::TicksPerSecond), clock_(clock), source_(source),
+                  bg::sdl::SdlPlatform* window, bool replay, const shooter::IViewProjection& projection)
+        : game_(game), mapper_(projection), client_(sender, mapper_, game, shooter::Config::TicksPerSecond), clock_(clock), source_(source),
           window_(window), replay_(replay) {}
 
     ~ClientMachine() { client_.disconnect(); }

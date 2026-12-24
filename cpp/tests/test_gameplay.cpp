@@ -78,7 +78,7 @@ TEST_CASE_TEMPLATE("prediction moves immediately and converges bit-exactly on th
 }
 
 TEST_CASE_TEMPLATE("shooting a player kills them and scores", S, SCALARS) {
-    test::Session<S> session(2);
+    test::Session<S> session(2, 0, nullptr, test::seedWithClearShot<S>());
     session.run(200);
     const int shooterId = session.client(0).client.playerId();
     const int targetId = session.client(1).client.playerId();
@@ -92,7 +92,8 @@ TEST_CASE_TEMPLATE("shooting a player kills them and scores", S, SCALARS) {
 
 TEST_CASE_TEMPLATE("a server journal replays to an identical state", S, SCALARS) {
     std::stringstream journal;
-    test::Session<S> session(3, 30, &journal);
+    const uint32_t seed = test::seedWithClearShot<S>(); // the seed is server configuration, not journaled input
+    test::Session<S> session(3, 30, &journal, seed);
     session.run(300);
     session.aimAndFire(session.client(0), session.client(1).client.playerId());
     session.client(2).input.press(bg::Key::W);
@@ -105,7 +106,7 @@ TEST_CASE_TEMPLATE("a server journal replays to an identical state", S, SCALARS)
     // A fresh server, fed only the journal, its output discarded.
     std::stringstream recording(journal.str());
     bg::ReplayEventSource source(recording);
-    test::TestServer<S> replay(source, bg::NullPacketSender::instance());
+    test::TestServer<S> replay(source, bg::NullPacketSender::instance(), seed);
     while (replay.step()) {
     }
 

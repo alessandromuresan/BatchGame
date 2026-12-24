@@ -7,6 +7,7 @@
 
 #include "bg/input.hpp"
 #include "shooter/client_game.hpp"
+#include "shooter/mapper.hpp"
 #include "shooter/rules.hpp"
 
 namespace shooter {
@@ -14,7 +15,8 @@ namespace shooter {
 template <SimScalar S>
 class BotInput final : public bg::IEventProducer {
 public:
-    BotInput(const ShooterClientGame<S>& view, uint32_t seed) : view_(view), rng_(seed) {}
+    BotInput(const ShooterClientGame<S>& view, uint32_t seed, const IViewProjection& projection = TopDownProjection::instance())
+        : view_(view), projection_(projection), rng_(seed) {}
 
     void poll(bg::FrameEventBuffer& frame, uint32_t now) override {
         static constexpr std::array<bg::Key, 3> horizontal{bg::Key::None, bg::Key::A, bg::Key::D};
@@ -29,10 +31,12 @@ public:
         Vec2<S> target{};
         if (findTarget(target)) {
             using O = ScalarOps<S>;
-            // Aim at the nearest enemy's pixel, with a little jitter so bots sometimes miss.
-            const int x = O::toQuarter(target.x) / 4 + rng_.rangeInt(-14, 14);
-            const int y = O::toQuarter(target.y) / 4 + rng_.rangeInt(-14, 14);
-            bg::pushPointer(frame, now, x, y);
+            // Aim at the nearest visible enemy, with a little jitter so bots sometimes miss, and
+            // point at it on screen the way a person would: through the camera.
+            const IViewProjection::Point world{O::toQuarter(target.x) / 4 + rng_.rangeInt(-14, 14),
+                                               O::toQuarter(target.y) / 4 + rng_.rangeInt(-14, 14)};
+            const auto pixel = projection_.worldToScreen(world);
+            bg::pushPointer(frame, now, pixel.x, pixel.y);
             if (!firing_) bg::pushKey(frame, now, bg::Key::MouseLeft, true);
             firing_ = true;
         } else if (firing_) {
@@ -50,6 +54,7 @@ private:
         typename ScalarOps<S>::Wide best{};
         for (const auto& p : snapshot->players()) {
             if (!p.alive || p.id == view_.localPlayerId()) continue;
+            if (!lineOfSight(view_.predictedPosition(), p.position, Config::BulletRadius)) continue; // no point shooting a wall
             const auto d = bg::distanceSquared(p.position, view_.predictedPosition());
             if (found && !(d < best)) continue;
             best = d;
@@ -67,6 +72,7 @@ private:
     }
 
     const ShooterClientGame<S>& view_;
+    const IViewProjection& projection_;
     GameRng rng_;
     uint32_t nextDecisionAt_ = 0;
     bg::Key horizontal_ = bg::Key::None;

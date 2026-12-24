@@ -66,6 +66,21 @@ in the simulation**. The tests also instantiate everything with `float`.
   distinct state hashes.
 - `cmake/DeterminismLint.cmake` (a CTest test) fails the build if engine or simulation files mention
   `float`, `double`, clocks or `rand`. It replaces the .NET banned-API analyzer.
+- **3D.** The engine's `IRenderer` is a 3D renderer: upload meshes once (`bg::gfx::meshes` has box,
+  cylinder and sphere), then draw them each frame with a model matrix, colour and emissive amount,
+  under an orthographic or perspective `bg::gfx::Camera`, with depth testing and one directional light.
+  It also draws x-ray silhouettes for things hidden behind walls, and a 2D overlay in screen pixels
+  for the HUD. `bg_platform_sdl` implements it with OpenGL 3.3 core and loads its own GL functions
+  through SDL, so there are no extra dependencies. `bg::Vec3<S>` is the simulation-side 3D vector,
+  on the same scalar template as `Vec2<S>`.
+- **The shooter in 3D.** Players are cylinders on an isometric checkerboard arena with walls.
+  The simulation stays 2D on the ground plane. Walls are level data in `rules.hpp`, shared by the
+  server and client prediction: players slide along them, bullets stop at them, spawns avoid them
+  and bots only fire when they have line of sight.
+- **Input through the camera.** `IsoProjection` is presentation code and does the float math.
+  It converts the pointer pixel to the world point where shots fly, and screen-relative WASD to world
+  directions. The mapper sees it only through the integer `IViewProjection` interface, so commands
+  are still plain world integers and the server is unchanged. Bots aim through the same projection.
 - SDL2 2.30.9 and doctest are downloaded at configure time. SDL stays private to `bg_platform_sdl`.
   The window paces itself to the display's refresh rate instead of relying on SDL vsync, which
   behaved differently on every Windows backend.

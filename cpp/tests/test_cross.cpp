@@ -59,8 +59,10 @@ TEST_CASE("fixed and float simulations agree on movement within a pixel") {
 }
 
 TEST_CASE("fixed and float simulations produce the same kills for the same fight") {
-    test::Session<Fixed12> fixed(2);
-    test::Session<float> floating(2);
+    const uint32_t seed = test::seedWithClearShot<Fixed12>();
+    REQUIRE(seed == test::seedWithClearShot<float>()); // both arenas agree on who can see whom
+    test::Session<Fixed12> fixed(2, 0, nullptr, seed);
+    test::Session<float> floating(2, 0, nullptr, seed);
     fixed.run(200);
     floating.run(200);
     fixed.aimAndFire(fixed.client(0), 1);
@@ -70,7 +72,7 @@ TEST_CASE("fixed and float simulations produce the same kills for the same fight
 
     CHECK(fixed.sim().players()[0].score == floating.sim().players()[0].score);
     CHECK(fixed.sim().players()[1].deaths == floating.sim().players()[1].deaths);
-    CHECK(fixed.sim().players()[0].score >= 2);
+    CHECK(fixed.sim().players()[0].score >= 1); // the respawn may land behind a wall, so one kill is all that is certain
 }
 
 TEST_CASE("each scalar type is deterministic, and the two are distinguishable") {

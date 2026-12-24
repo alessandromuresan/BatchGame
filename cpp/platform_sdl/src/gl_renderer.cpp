@@ -1,0 +1,376 @@
+#include "gl_renderer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+
+namespace bg::sdl {
+
+namespace {
+
+// ---- The slice of OpenGL 3.3 core this renderer uses, loaded at runtime --------------------
+#ifdef _WIN32
+#define BG_GLAPI __stdcall
+#else
+#define BG_GLAPI
+#endif
+
+using GLenum = unsigned int;
+using GLuint = unsigned int;
+using GLint = int;
+using GLsizei = int;
+using GLfloat = float;
+using GLchar = char;
+using GLboolean = unsigned char;
+using GLbitfield = unsigned int;
+using GLsizeiptr = std::ptrdiff_t;
+
+constexpr GLenum GL_COLOR_BUFFER_BIT = 0x4000, GL_DEPTH_BUFFER_BIT = 0x0100;
+constexpr GLenum GL_DEPTH_TEST = 0x0B71, GL_BLEND = 0x0BE2, GL_CULL_FACE = 0x0B44, GL_MULTISAMPLE = 0x809D;
+constexpr GLenum GL_SRC_ALPHA = 0x0302, GL_ONE_MINUS_SRC_ALPHA = 0x0303, GL_LEQUAL = 0x0203, GL_GREATER = 0x0204, GL_BACK = 0x0405, GL_CCW = 0x0901;
+constexpr GLenum GL_TRIANGLES = 0x0004, GL_UNSIGNED_INT = 0x1405, GL_FLOAT = 0x1406, GL_UNSIGNED_BYTE = 0x1401;
+constexpr GLenum GL_ARRAY_BUFFER = 0x8892, GL_ELEMENT_ARRAY_BUFFER = 0x8893, GL_STATIC_DRAW = 0x88E4, GL_STREAM_DRAW = 0x88E0;
+constexpr GLenum GL_VERTEX_SHADER = 0x8B31, GL_FRAGMENT_SHADER = 0x8B30, GL_COMPILE_STATUS = 0x8B81, GL_LINK_STATUS = 0x8B82;
+constexpr GLenum GL_BGRA = 0x80E1, GL_PACK_ALIGNMENT = 0x0D05;
+constexpr GLboolean GL_FALSE = 0, GL_TRUE = 1;
+
+#define BG_GL_FUNCTIONS(X)                                                                          \
+    X(void, Viewport, GLint, GLint, GLsizei, GLsizei)                                               \
+    X(void, ClearColor, GLfloat, GLfloat, GLfloat, GLfloat)                                         \
+    X(void, Clear, GLbitfield)                                                                      \
+    X(void, Enable, GLenum)                                                                         \
+    X(void, Disable, GLenum)                                                                        \
+    X(void, BlendFunc, GLenum, GLenum)                                                              \
+    X(void, DepthFunc, GLenum)                                                                      \
+    X(void, DepthMask, GLboolean)                                                                   \
+    X(void, CullFace, GLenum)                                                                       \
+    X(void, FrontFace, GLenum)                                                                      \
+    X(void, PixelStorei, GLenum, GLint)                                                             \
+    X(void, ReadBuffer, GLenum)                                                                     \
+    X(void, ReadPixels, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)                      \
+    X(GLuint, CreateShader, GLenum)                                                                 \
+    X(void, ShaderSource, GLuint, GLsizei, const GLchar* const*, const GLint*)                      \
+    X(void, CompileShader, GLuint)                                                                  \
+    X(void, GetShaderiv, GLuint, GLenum, GLint*)                                                    \
+    X(void, GetShaderInfoLog, GLuint, GLsizei, GLsizei*, GLchar*)                                   \
+    X(void, DeleteShader, GLuint)                                                                   \
+    X(GLuint, CreateProgram)                                                                        \
+    X(void, AttachShader, GLuint, GLuint)                                                           \
+    X(void, LinkProgram, GLuint)                                                                    \
+    X(void, GetProgramiv, GLuint, GLenum, GLint*)                                                   \
+    X(void, GetProgramInfoLog, GLuint, GLsizei, GLsizei*, GLchar*)                                  \
+    X(void, UseProgram, GLuint)                                                                     \
+    X(void, DeleteProgram, GLuint)                                                                  \
+    X(GLint, GetUniformLocation, GLuint, const GLchar*)                                             \
+    X(void, UniformMatrix4fv, GLint, GLsizei, GLboolean, const GLfloat*)                            \
+    X(void, Uniform4f, GLint, GLfloat, GLfloat, GLfloat, GLfloat)                                   \
+    X(void, Uniform3f, GLint, GLfloat, GLfloat, GLfloat)                                            \
+    X(void, Uniform2f, GLint, GLfloat, GLfloat)                                                     \
+    X(void, Uniform1f, GLint, GLfloat)                                                              \
+    X(void, GenVertexArrays, GLsizei, GLuint*)                                                      \
+    X(void, BindVertexArray, GLuint)                                                                \
+    X(void, DeleteVertexArrays, GLsizei, const GLuint*)                                             \
+    X(void, GenBuffers, GLsizei, GLuint*)                                                           \
+    X(void, BindBuffer, GLenum, GLuint)                                                             \
+    X(void, BufferData, GLenum, GLsizeiptr, const void*, GLenum)                                    \
+    X(void, DeleteBuffers, GLsizei, const GLuint*)                                                  \
+    X(void, EnableVertexAttribArray, GLuint)                                                        \
+    X(void, VertexAttribPointer, GLuint, GLint, GLenum, GLboolean, GLsizei, const void*)            \
+    X(void, DrawElements, GLenum, GLsizei, GLenum, const void*)                                     \
+    X(void, DrawArrays, GLenum, GLint, GLsizei)
+
+struct Gl {
+#define BG_GL_MEMBER(ret, name, ...) ret(BG_GLAPI* name)(__VA_ARGS__) = nullptr;
+    BG_GL_FUNCTIONS(BG_GL_MEMBER)
+#undef BG_GL_MEMBER
+
+    explicit Gl(GlRenderer::Loader load) {
+#define BG_GL_LOAD(ret, name, ...)                                                                  \
+    name = reinterpret_cast<ret(BG_GLAPI*)(__VA_ARGS__)>(load("gl" #name));                         \
+    if (name == nullptr) throw std::runtime_error("OpenGL 3.3 function gl" #name " is unavailable");
+        BG_GL_FUNCTIONS(BG_GL_LOAD)
+#undef BG_GL_LOAD
+    }
+};
+
+// ---- Shaders ---------------------------------------------------------------------------------
+constexpr const char* MeshVertex = R"(#version 330 core
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+uniform mat4 uViewProjection;
+uniform mat4 uModel;
+out vec3 vNormal;
+void main() {
+    vNormal = transpose(inverse(mat3(uModel))) * aNormal; // correct under non-uniform scaling
+    gl_Position = uViewProjection * uModel * vec4(aPosition, 1.0);
+}
+)";
+
+constexpr const char* MeshFragment = R"(#version 330 core
+in vec3 vNormal;
+uniform vec4 uColor;
+uniform float uEmissive;
+uniform vec3 uLightDirection; // toward the light
+out vec4 fragColor;
+void main() {
+    vec3 n = normalize(vNormal);
+    float diffuse = max(dot(n, uLightDirection), 0.0);
+    float sky = 0.5 + 0.5 * n.y;                    // a little more light from above than below
+    float lit = 0.28 + 0.14 * sky + 0.62 * diffuse;
+    vec3 color = uColor.rgb * mix(lit, 1.0, uEmissive);
+    fragColor = vec4(color, uColor.a);
+}
+)";
+
+constexpr const char* OverlayVertex = R"(#version 330 core
+layout(location = 0) in vec2 aPixel;
+layout(location = 1) in vec4 aColor;
+uniform vec2 uViewport;
+out vec4 vColor;
+void main() {
+    vColor = aColor;
+    gl_Position = vec4(aPixel.x / uViewport.x * 2.0 - 1.0, 1.0 - aPixel.y / uViewport.y * 2.0, 0.0, 1.0);
+}
+)";
+
+constexpr const char* OverlayFragment = R"(#version 330 core
+in vec4 vColor;
+out vec4 fragColor;
+void main() { fragColor = vColor; }
+)";
+
+struct OverlayVertexData {
+    float x, y, r, g, b, a;
+};
+
+struct GpuMesh {
+    GLuint vao = 0;
+    GLuint vbo = 0;
+    GLuint ebo = 0;
+    GLsizei indexCount = 0;
+};
+
+float channel(uint8_t c) { return static_cast<float>(c) / 255.0f; }
+
+} // namespace
+
+struct GlRenderer::Impl {
+    Gl gl;
+    GLuint meshProgram = 0;
+    GLint uViewProjection = -1, uModel = -1, uColor = -1, uEmissive = -1, uLightDirection = -1;
+    GLuint overlayProgram = 0;
+    GLint uViewport = -1;
+    GLuint overlayVao = 0, overlayVbo = 0;
+    std::vector<GpuMesh> meshes;
+    std::vector<OverlayVertexData> overlay;
+    gfx::Mat4 viewProjection = gfx::Mat4::identity();
+    int width = 1, height = 1;
+
+    explicit Impl(Loader load) : gl(load) {}
+
+    GLuint compile(GLenum type, const char* source) {
+        const GLuint shader = gl.CreateShader(type);
+        gl.ShaderSource(shader, 1, &source, nullptr);
+        gl.CompileShader(shader);
+        GLint ok = 0;
+        gl.GetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+        if (ok == 0) {
+            std::string log(2048, '\0');
+            gl.GetShaderInfoLog(shader, static_cast<GLsizei>(log.size()), nullptr, log.data());
+            throw std::runtime_error("shader compile failed: " + log);
+        }
+        return shader;
+    }
+
+    GLuint link(const char* vertex, const char* fragment) {
+        const GLuint vs = compile(GL_VERTEX_SHADER, vertex), fs = compile(GL_FRAGMENT_SHADER, fragment);
+        const GLuint program = gl.CreateProgram();
+        gl.AttachShader(program, vs);
+        gl.AttachShader(program, fs);
+        gl.LinkProgram(program);
+        gl.DeleteShader(vs);
+        gl.DeleteShader(fs);
+        GLint ok = 0;
+        gl.GetProgramiv(program, GL_LINK_STATUS, &ok);
+        if (ok == 0) {
+            std::string log(2048, '\0');
+            gl.GetProgramInfoLog(program, static_cast<GLsizei>(log.size()), nullptr, log.data());
+            throw std::runtime_error("shader link failed: " + log);
+        }
+        return program;
+    }
+
+    void addTriangle(OverlayVertexData a, OverlayVertexData b, OverlayVertexData c) {
+        overlay.push_back(a);
+        overlay.push_back(b);
+        overlay.push_back(c);
+    }
+};
+
+GlRenderer::GlRenderer(Loader load) : impl_(std::make_unique<Impl>(load)) {
+    auto& d = *impl_;
+    auto& gl = d.gl;
+
+    d.meshProgram = d.link(MeshVertex, MeshFragment);
+    d.uViewProjection = gl.GetUniformLocation(d.meshProgram, "uViewProjection");
+    d.uModel = gl.GetUniformLocation(d.meshProgram, "uModel");
+    d.uColor = gl.GetUniformLocation(d.meshProgram, "uColor");
+    d.uEmissive = gl.GetUniformLocation(d.meshProgram, "uEmissive");
+    d.uLightDirection = gl.GetUniformLocation(d.meshProgram, "uLightDirection");
+
+    d.overlayProgram = d.link(OverlayVertex, OverlayFragment);
+    d.uViewport = gl.GetUniformLocation(d.overlayProgram, "uViewport");
+
+    gl.GenVertexArrays(1, &d.overlayVao);
+    gl.GenBuffers(1, &d.overlayVbo);
+    gl.BindVertexArray(d.overlayVao);
+    gl.BindBuffer(GL_ARRAY_BUFFER, d.overlayVbo);
+    gl.EnableVertexAttribArray(0);
+    gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(OverlayVertexData), reinterpret_cast<const void*>(offsetof(OverlayVertexData, x)));
+    gl.EnableVertexAttribArray(1);
+    gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(OverlayVertexData), reinterpret_cast<const void*>(offsetof(OverlayVertexData, r)));
+    gl.BindVertexArray(0);
+
+    gl.FrontFace(GL_CCW);
+    gl.CullFace(GL_BACK);
+    gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    gl.DepthFunc(GL_LEQUAL);
+}
+
+GlRenderer::~GlRenderer() {
+    auto& d = *impl_;
+    for (auto& m : d.meshes) {
+        d.gl.DeleteBuffers(1, &m.vbo);
+        d.gl.DeleteBuffers(1, &m.ebo);
+        d.gl.DeleteVertexArrays(1, &m.vao);
+    }
+    d.gl.DeleteBuffers(1, &d.overlayVbo);
+    d.gl.DeleteVertexArrays(1, &d.overlayVao);
+    d.gl.DeleteProgram(d.meshProgram);
+    d.gl.DeleteProgram(d.overlayProgram);
+}
+
+MeshId GlRenderer::uploadMesh(const gfx::MeshData& mesh) {
+    auto& d = *impl_;
+    auto& gl = d.gl;
+    GpuMesh m;
+    m.indexCount = static_cast<GLsizei>(mesh.indices.size());
+    gl.GenVertexArrays(1, &m.vao);
+    gl.GenBuffers(1, &m.vbo);
+    gl.GenBuffers(1, &m.ebo);
+    gl.BindVertexArray(m.vao);
+    gl.BindBuffer(GL_ARRAY_BUFFER, m.vbo);
+    gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh.vertices.size() * sizeof(gfx::MeshVertex)), mesh.vertices.data(), GL_STATIC_DRAW);
+    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ebo);
+    gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh.indices.size() * sizeof(uint32_t)), mesh.indices.data(), GL_STATIC_DRAW);
+    gl.EnableVertexAttribArray(0);
+    gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(gfx::MeshVertex), reinterpret_cast<const void*>(offsetof(gfx::MeshVertex, position)));
+    gl.EnableVertexAttribArray(1);
+    gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(gfx::MeshVertex), reinterpret_cast<const void*>(offsetof(gfx::MeshVertex, normal)));
+    gl.BindVertexArray(0);
+    d.meshes.push_back(m);
+    return static_cast<MeshId>(d.meshes.size() - 1);
+}
+
+void GlRenderer::beginFrame(int width, int height, Color clear, const gfx::Camera& camera) {
+    auto& d = *impl_;
+    auto& gl = d.gl;
+    d.width = width;
+    d.height = height;
+    d.overlay.clear();
+    d.viewProjection = camera.projection(static_cast<float>(width) / static_cast<float>(height)) * camera.view();
+
+    gl.Viewport(0, 0, width, height);
+    gl.ClearColor(channel(clear.r), channel(clear.g), channel(clear.b), 1);
+    gl.DepthMask(GL_TRUE);
+    gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gl.Enable(GL_DEPTH_TEST);
+    gl.Enable(GL_CULL_FACE);
+    gl.Enable(GL_BLEND);
+    gl.Enable(GL_MULTISAMPLE);
+
+    gl.UseProgram(d.meshProgram);
+    gl.UniformMatrix4fv(d.uViewProjection, 1, GL_FALSE, d.viewProjection.m.data());
+    const gfx::Vec3f light = gfx::normalize({0.45f, 1.0f, 0.2f});
+    gl.Uniform3f(d.uLightDirection, light.x, light.y, light.z);
+}
+
+void GlRenderer::drawMesh(MeshId mesh, const gfx::Mat4& model, Color color, float emissive) {
+    auto& d = *impl_;
+    if (mesh >= d.meshes.size()) return;
+    const GpuMesh& m = d.meshes[mesh];
+    // Translucent surfaces (shadows, markers) test depth but do not occlude what comes later.
+    d.gl.DepthMask(color.a == 255 ? GL_TRUE : GL_FALSE);
+    d.gl.UniformMatrix4fv(d.uModel, 1, GL_FALSE, model.m.data());
+    d.gl.Uniform4f(d.uColor, channel(color.r), channel(color.g), channel(color.b), channel(color.a));
+    d.gl.Uniform1f(d.uEmissive, emissive);
+    d.gl.BindVertexArray(m.vao);
+    d.gl.DrawElements(GL_TRIANGLES, m.indexCount, GL_UNSIGNED_INT, nullptr);
+}
+
+void GlRenderer::drawSilhouette(MeshId mesh, const gfx::Mat4& model, Color color) {
+    auto& d = *impl_;
+    d.gl.DepthFunc(GL_GREATER); // only the parts behind something
+    drawMesh(mesh, model, {color.r, color.g, color.b, color.a == 255 ? uint8_t{254} : color.a}, 1); // translucent: no depth write
+    d.gl.DepthFunc(GL_LEQUAL);
+}
+
+void GlRenderer::fillRect(float x, float y, float width, float height, Color color) {
+    if (width <= 0 || height <= 0) return;
+    const float r = channel(color.r), g = channel(color.g), b = channel(color.b), a = channel(color.a);
+    const OverlayVertexData tl{x, y, r, g, b, a}, tr{x + width, y, r, g, b, a};
+    const OverlayVertexData bl{x, y + height, r, g, b, a}, br{x + width, y + height, r, g, b, a};
+    impl_->addTriangle(tl, bl, br);
+    impl_->addTriangle(tl, br, tr);
+}
+
+void GlRenderer::fillCircle(float centerX, float centerY, float radius, Color color) {
+    if (radius <= 0) return;
+    const float r = channel(color.r), g = channel(color.g), b = channel(color.b), a = channel(color.a);
+    const int segments = std::max(12, static_cast<int>(radius * 1.5f));
+    const OverlayVertexData center{centerX, centerY, r, g, b, a};
+    for (int i = 0; i < segments; i++) {
+        const float a0 = 2 * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(segments);
+        const float a1 = 2 * std::numbers::pi_v<float> * static_cast<float>(i + 1) / static_cast<float>(segments);
+        impl_->addTriangle(center, {centerX + std::cos(a0) * radius, centerY + std::sin(a0) * radius, r, g, b, a},
+                           {centerX + std::cos(a1) * radius, centerY + std::sin(a1) * radius, r, g, b, a});
+    }
+}
+
+void GlRenderer::finishFrame() {
+    auto& d = *impl_;
+    auto& gl = d.gl;
+    gl.BindVertexArray(0);
+    if (d.overlay.empty()) return;
+
+    gl.Disable(GL_DEPTH_TEST);
+    gl.Disable(GL_CULL_FACE);
+    gl.UseProgram(d.overlayProgram);
+    gl.Uniform2f(d.uViewport, static_cast<float>(d.width), static_cast<float>(d.height));
+    gl.BindVertexArray(d.overlayVao);
+    gl.BindBuffer(GL_ARRAY_BUFFER, d.overlayVbo);
+    gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(d.overlay.size() * sizeof(OverlayVertexData)), d.overlay.data(), GL_STREAM_DRAW);
+    gl.DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(d.overlay.size()));
+    gl.BindVertexArray(0);
+}
+
+std::vector<uint8_t> GlRenderer::readPixelsBgra() const {
+    auto& d = *impl_;
+    const auto w = static_cast<size_t>(d.width), h = static_cast<size_t>(d.height);
+    std::vector<uint8_t> bottomUp(w * h * 4);
+    d.gl.ReadBuffer(GL_BACK);
+    d.gl.PixelStorei(GL_PACK_ALIGNMENT, 1);
+    d.gl.ReadPixels(0, 0, d.width, d.height, GL_BGRA, GL_UNSIGNED_BYTE, bottomUp.data());
+
+    std::vector<uint8_t> topDown(bottomUp.size());
+    const size_t stride = w * 4;
+    for (size_t row = 0; row < h; row++)
+        std::copy_n(bottomUp.data() + (h - 1 - row) * stride, stride, topDown.data() + row * stride);
+    for (size_t i = 3; i < topDown.size(); i += 4) topDown[i] = 255; // the window is opaque
+    return topDown;
+}
+
+} // namespace bg::sdl

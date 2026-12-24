@@ -1,7 +1,8 @@
 #pragma once
-// SDL2 window, input and renderer behind engine interfaces. SDL itself is only included in
-// the .cpp: callers see opaque handles, engine Key codes and the IRenderer interface.
+// SDL2 window and input, plus an OpenGL 3.3 renderer, behind engine interfaces. SDL and
+// OpenGL are only included in the .cpp files: callers see engine Key codes and IRenderer.
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -9,9 +10,10 @@
 #include "bg/render.hpp"
 
 struct SDL_Window;
-struct SDL_Renderer;
 
 namespace bg::sdl {
+
+class GlRenderer;
 
 class SdlPlatform final : public IEventProducer, public IRenderer {
 public:
@@ -30,20 +32,22 @@ public:
     // IRenderer
     int width() const override { return width_; }
     int height() const override { return height_; }
-    void beginFrame(Color clear) override;
+    MeshId uploadMesh(const gfx::MeshData& mesh) override;
+    void beginFrame(Color clear, const gfx::Camera& camera) override;
+    void drawMesh(MeshId mesh, const gfx::Mat4& model, Color color, float emissive) override;
+    void drawSilhouette(MeshId mesh, const gfx::Mat4& model, Color color) override;
     void fillRect(float x, float y, float width, float height, Color color) override;
     void fillCircle(float centerX, float centerY, float radius, Color color) override;
     void endFrame() override;
 
 private:
-    void setColor(Color c);
-    void saveScreenshot(const std::string& path);
     void waitForNextFrame();
 
     int width_;
     int height_;
     SDL_Window* window_ = nullptr;
-    SDL_Renderer* renderer_ = nullptr;
+    void* glContext_ = nullptr; // SDL_GLContext
+    std::unique_ptr<GlRenderer> gl_;
     std::optional<std::string> screenshotPath_;
     bool pace_;
     uint64_t frameTicks_ = 0;

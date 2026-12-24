@@ -12,6 +12,7 @@ set(files
   engine/include/bg/server.hpp
   engine/include/bg/sim.hpp
   engine/include/bg/vec2.hpp
+  engine/include/bg/vec3.hpp
   engine/src/ledger.cpp
   engine/src/net.cpp
   shooter/include/shooter/bot.hpp

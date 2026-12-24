@@ -12,9 +12,10 @@ int8_t axis(bool negative, bool positive) { return static_cast<int8_t>((positive
 
 } // namespace
 
-ShooterCommandMapper::ShooterCommandMapper() : ShooterCommandMapper(defaultBindings()) {}
+ShooterCommandMapper::ShooterCommandMapper(const IViewProjection& projection) : ShooterCommandMapper(defaultBindings(), projection) {}
 
-ShooterCommandMapper::ShooterCommandMapper(const Bindings& bindings) : bindings_(bindings) {}
+ShooterCommandMapper::ShooterCommandMapper(const Bindings& bindings, const IViewProjection& projection)
+    : bindings_(bindings), projection_(&projection) {}
 
 ShooterCommandMapper::Bindings ShooterCommandMapper::defaultBindings() {
     Bindings b{};
@@ -42,8 +43,8 @@ void ShooterCommandMapper::consume(const bg::FrameEventBuffer& frame) {
             if (down) tapped_[index] = true;
         } else if (e.type == bg::EventType::PointerPosition) {
             const auto [x, y] = bg::asPointer(e);
-            pointerX_ = x;
-            pointerY_ = y;
+            pointer_ = {x, y};
+            havePointer_ = true;
         }
     }
 }
@@ -54,11 +55,17 @@ ShooterCommand ShooterCommandMapper::build(int) {
         if ((held_[key] || tapped_[key]) && bindings_[key]) active[actionIndex(*bindings_[key])] = true;
     tapped_.fill(false); // a quick tap counts for one tick, not for every tick of the frame
 
+    // Keys mean screen directions ("up" is up on screen, whatever the camera); the command carries world ones.
+    const IViewProjection::Point screen{axis(active[actionIndex(ShooterAction::MoveLeft)], active[actionIndex(ShooterAction::MoveRight)]),
+                                        axis(active[actionIndex(ShooterAction::MoveUp)], active[actionIndex(ShooterAction::MoveDown)])};
+    const auto move = screen.x == 0 && screen.y == 0 ? screen : projection_->screenDirectionToWorld(screen);
+    const auto aim = havePointer_ ? projection_->screenToWorld(pointer_) : IViewProjection::Point{Config::WorldWidth / 2, Config::WorldHeight / 2};
+
     ShooterCommand command;
-    command.moveX = axis(active[actionIndex(ShooterAction::MoveLeft)], active[actionIndex(ShooterAction::MoveRight)]);
-    command.moveY = axis(active[actionIndex(ShooterAction::MoveUp)], active[actionIndex(ShooterAction::MoveDown)]);
-    command.aimX = static_cast<int16_t>(std::clamp(pointerX_, 0, Config::WorldWidth));
-    command.aimY = static_cast<int16_t>(std::clamp(pointerY_, 0, Config::WorldHeight));
+    command.moveX = static_cast<int8_t>(std::clamp(move.x, -127, 127));
+    command.moveY = static_cast<int8_t>(std::clamp(move.y, -127, 127));
+    command.aimX = static_cast<int16_t>(std::clamp(aim.x, 0, Config::WorldWidth));
+    command.aimY = static_cast<int16_t>(std::clamp(aim.y, 0, Config::WorldHeight));
     command.buttons = active[actionIndex(ShooterAction::Fire)] ? buttons::Fire : buttons::None;
     return command;
 }

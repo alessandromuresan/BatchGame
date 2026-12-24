@@ -1,7 +1,5 @@
 #include "bg/sdl/sdl_platform.hpp"
 
-#include <array>
-#include <cmath>
 #include <stdexcept>
 #include <vector>
 
@@ -9,6 +7,7 @@
 #include <SDL.h>
 
 #include "bg/input.hpp"
+#include "gl_renderer.hpp"
 
 namespace bg::sdl {
 
@@ -57,15 +56,30 @@ SdlPlatform::SdlPlatform(const std::string& title, int width, int height, bool p
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO) != 0) throw sdlError("SDL_Init");
 
-    window_ = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, SDL_WINDOW_SHOWN);
-    if (window_ == nullptr) throw sdlError("SDL_CreateWindow");
+    // OpenGL 3.3 core with a depth buffer; try 4x MSAA first and fall back to none.
+    for (const int samples : {4, 0}) {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 0 ? 1 : 0);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
 
-    // No SDL_RENDERER_PRESENTVSYNC: on the development machine every Windows backend got vsync wrong
-    // (Direct3D 9 presented every other vblank, Direct3D 11 from this source build ~4 fps, OpenGL ignored it).
-    // endFrame() paces to the display's refresh rate instead, which behaves the same on every backend.
-    renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED);
-    if (renderer_ == nullptr) throw sdlError("SDL_CreateRenderer");
-    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+        window_ = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
+                                   SDL_WINDOW_SHOWN | SDL_WINDOW_OPENGL);
+        if (window_ != nullptr) glContext_ = SDL_GL_CreateContext(window_);
+        if (glContext_ != nullptr) break;
+        if (window_ != nullptr) SDL_DestroyWindow(window_);
+        window_ = nullptr;
+    }
+    if (window_ == nullptr || glContext_ == nullptr) throw sdlError("creating an OpenGL 3.3 window");
+
+    // No vsync: on the development machine every Windows backend got it wrong (Direct3D 9 presented
+    // every other vblank, Direct3D 11 from this source build ~4 fps, OpenGL ignored it).
+    // endFrame() paces to the display's refresh rate instead, which behaves the same everywhere.
+    SDL_GL_SetSwapInterval(0);
+    gl_ = std::make_unique<GlRenderer>([](const char* name) { return SDL_GL_GetProcAddress(name); });
 
     SDL_DisplayMode mode{};
     const int hz = SDL_GetCurrentDisplayMode(0, &mode) == 0 && mode.refresh_rate > 0 ? mode.refresh_rate : 60;
@@ -73,7 +87,8 @@ SdlPlatform::SdlPlatform(const std::string& title, int width, int height, bool p
 }
 
 SdlPlatform::~SdlPlatform() {
-    if (renderer_ != nullptr) SDL_DestroyRenderer(renderer_);
+    gl_.reset(); // GL objects go while their context still exists
+    if (glContext_ != nullptr) SDL_GL_DeleteContext(glContext_);
     if (window_ != nullptr) SDL_DestroyWindow(window_);
     SDL_Quit();
 }
@@ -122,44 +137,28 @@ void SdlPlatform::poll(FrameEventBuffer& frame, uint32_t now) {
     if (pointerMoved) pushPointer(frame, now, pointerX, pointerY);
 }
 
-void SdlPlatform::beginFrame(Color clear) {
-    setColor(clear);
-    SDL_RenderClear(renderer_);
+MeshId SdlPlatform::uploadMesh(const gfx::MeshData& mesh) { return gl_->uploadMesh(mesh); }
+
+void SdlPlatform::beginFrame(Color clear, const gfx::Camera& camera) {
+    SDL_GL_GetDrawableSize(window_, &width_, &height_);
+    gl_->beginFrame(width_, height_, clear, camera);
 }
 
-void SdlPlatform::fillRect(float x, float y, float width, float height, Color color) {
-    setColor(color);
-    const SDL_FRect rect{x, y, width, height};
-    SDL_RenderFillRectF(renderer_, &rect);
-}
+void SdlPlatform::drawMesh(MeshId mesh, const gfx::Mat4& model, Color color, float emissive) { gl_->drawMesh(mesh, model, color, emissive); }
 
-void SdlPlatform::fillCircle(float centerX, float centerY, float radius, Color color) {
-    constexpr int MaxRows = 256;
-    if (radius <= 0) return;
+void SdlPlatform::drawSilhouette(MeshId mesh, const gfx::Mat4& model, Color color) { gl_->drawSilhouette(mesh, model, color); }
 
-    // One 1-pixel-high rect per scanline, submitted in a single call.
-    std::array<SDL_FRect, MaxRows> rows{};
-    const int top = static_cast<int>(std::floor(centerY - radius));
-    const int bottom = std::min(static_cast<int>(std::ceil(centerY + radius)), top + MaxRows);
-    int count = 0;
-    for (int y = top; y < bottom; y++) {
-        const float dy = static_cast<float>(y) + 0.5f - centerY;
-        const float halfWidthSquared = radius * radius - dy * dy;
-        if (halfWidthSquared <= 0) continue;
-        const float halfWidth = std::sqrt(halfWidthSquared);
-        rows[static_cast<size_t>(count++)] = {centerX - halfWidth, static_cast<float>(y), halfWidth * 2, 1};
-    }
+void SdlPlatform::fillRect(float x, float y, float width, float height, Color color) { gl_->fillRect(x, y, width, height, color); }
 
-    setColor(color);
-    SDL_RenderFillRectsF(renderer_, rows.data(), count);
-}
+void SdlPlatform::fillCircle(float centerX, float centerY, float radius, Color color) { gl_->fillCircle(centerX, centerY, radius, color); }
 
 void SdlPlatform::endFrame() {
+    gl_->finishFrame();
     if (screenshotPath_) {
-        saveScreenshot(*screenshotPath_);
+        writePngBgra(*screenshotPath_, gl_->readPixelsBgra(), width_, height_);
         screenshotPath_.reset();
     }
-    SDL_RenderPresent(renderer_);
+    SDL_GL_SwapWindow(window_);
     if (pace_) waitForNextFrame();
 }
 
@@ -175,15 +174,6 @@ void SdlPlatform::waitForNextFrame() {
         if (current >= nextFrame_) break;
         if (nextFrame_ - current > spinTicks) SDL_Delay(1);
     }
-}
-
-void SdlPlatform::setColor(Color c) { SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a); }
-
-void SdlPlatform::saveScreenshot(const std::string& path) {
-    std::vector<uint8_t> pixels(static_cast<size_t>(width_) * static_cast<size_t>(height_) * 4);
-    if (SDL_RenderReadPixels(renderer_, nullptr, SDL_PIXELFORMAT_ARGB8888, pixels.data(), width_ * 4) != 0)
-        throw sdlError("SDL_RenderReadPixels");
-    writePngBgra(path, pixels, width_, height_);
 }
 
 } // namespace bg::sdl

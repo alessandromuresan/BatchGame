@@ -86,6 +86,22 @@ public:
     bg::GameClient<shooter::ShooterCommand> client;
 };
 
+/// A simulation seed under which the first two players to join spawn in each other's line of
+/// fire and within bullet range: fight tests choose their arena instead of hoping for one.
+template <bg::SimScalar S>
+uint32_t seedWithClearShot() {
+    using O = bg::ScalarOps<S>;
+    const S range = O::fromInt(shooter::Config::BulletSpeed * shooter::Config::BulletLifetimeTicks / shooter::Config::TicksPerSecond / 2);
+    for (uint32_t seed = 1;; seed++) {
+        shooter::ShooterSimulation<S> sim(seed);
+        sim.onPlayerJoined(0);
+        sim.onPlayerJoined(1);
+        const auto a = sim.players()[0].position, b = sim.players()[1].position;
+        if (shooter::lineOfSight(a, b, shooter::Config::BulletRadius + 2) && bg::distanceSquared(a, b) < O::mulWide(range, range))
+            return seed;
+    }
+}
+
 template <bg::SimScalar S>
 class Session {
 public:

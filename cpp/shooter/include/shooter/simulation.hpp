@@ -152,11 +152,17 @@ private:
         // Pick the candidate farthest from everyone else, stopping early once one is far enough.
         Vec2<S> best{};
         Wide bestNearest{};
-        bool haveBest = false;
-        for (int attempt = 0; attempt < 12; attempt++) {
+        bool haveBest = false;   // found any wall-free candidate
+        bool haveScored = false; // found one with someone else alive to measure against
+        for (int attempt = 0; attempt < Config::SpawnAttempts; attempt++) {
             const Vec2<S> candidate = bg::snapQuarter(Vec2<S>{
                 rng_.range(margin, O::fromInt(Config::WorldWidth - Config::SpawnMargin)),
                 rng_.range(margin, O::fromInt(Config::WorldHeight - Config::SpawnMargin))});
+            if (overlapsAnyWall(candidate, Config::PlayerRadius + 4)) continue;
+            if (!haveBest) { // any free spot beats none, even if it is close to someone
+                best = candidate;
+                haveBest = true;
+            }
 
             bool anyOther = false;
             Wide nearest{};
@@ -167,17 +173,18 @@ private:
                 anyOther = true;
             }
 
-            if (!anyOther) { // nobody else alive: any spot is fine
+            if (!anyOther) { // nobody else alive: any free spot is fine
                 best = candidate;
                 break;
             }
-            if (!haveBest || nearest > bestNearest) {
+            if (!haveScored || nearest > bestNearest) {
                 best = candidate;
                 bestNearest = nearest;
-                haveBest = true;
+                haveScored = true;
             }
             if (nearest >= R::minSpawnDistanceSquared()) break;
         }
+        if (!haveBest) best = Vec2<S>{margin, margin}; // the corner the level keeps clear
 
         auto& p = player(id);
         p.alive = true;
@@ -211,7 +218,7 @@ private:
             if (!b.active) continue;
 
             b.position += b.velocity;
-            if (--b.ticksLeft <= 0 || !insideWorld(b.position)) {
+            if (--b.ticksLeft <= 0 || !insideWorld(b.position) || overlapsAnyWall(b.position, Config::BulletRadius)) {
                 b.active = false;
                 continue;
             }

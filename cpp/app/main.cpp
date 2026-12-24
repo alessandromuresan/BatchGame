@@ -16,11 +16,22 @@
 #include "bg/sdl/sdl_platform.hpp"
 #include "machines.hpp"
 #include "shooter/bot.hpp"
+#include "shooter/iso_view.hpp"
 
 namespace {
 
 using S = shooter::GameScalar;
 using shooter::Config;
+
+constexpr int WindowWidth = 1280;
+constexpr int WindowHeight = 800;
+
+/// The camera every client uses, humans and bots alike: keys and pointer pixels mean the same
+/// to all of them, and a recorded client journal replays through the same projection.
+const shooter::IsoProjection& projection() {
+    static const shooter::IsoProjection p(WindowWidth, WindowHeight);
+    return p;
+}
 
 constexpr const char* Usage = R"(usage:
   batchgame host          [--port 27960] [--bots N] [--record NAME]
@@ -120,8 +131,9 @@ struct LiveClient {
     LiveClient(bg::IClock& clock, const std::string& host, uint16_t port, bg::sdl::SdlPlatform* window,
                const std::optional<std::string>& journalPath, std::optional<uint32_t> botSeed)
         : transport(bg::os::UdpTransport::connect(host, port)),
-          bot(botSeed ? std::make_unique<shooter::BotInput<S>>(game, *botSeed) : nullptr), journal(openJournal(journalPath)),
-          source(clock, producers(window, bot.get(), transport), journal.get()), machine(game, clock, source, transport, window, false) {}
+          bot(botSeed ? std::make_unique<shooter::BotInput<S>>(game, *botSeed, projection()) : nullptr), journal(openJournal(journalPath)),
+          source(clock, producers(window, bot.get(), transport), journal.get()),
+          machine(game, clock, source, transport, window, false, projection()) {}
 
     static std::vector<bg::IEventProducer*> producers(bg::sdl::SdlPlatform* window, shooter::BotInput<S>* bot, bg::os::UdpTransport& transport) {
         std::vector<bg::IEventProducer*> list;
@@ -151,7 +163,7 @@ void runFrames(const Options& o, app::ClientMachine<S>& client, bg::sdl::SdlPlat
 int runHost(const Options& o) {
     bg::os::SystemClock clock;
     LiveServer server(clock, o.port, o.journalPath("server"));
-    bg::sdl::SdlPlatform window("BatchGame (C++) - host :" + std::to_string(o.port), Config::WorldWidth, Config::WorldHeight, o.vsync);
+    bg::sdl::SdlPlatform window("BatchGame (C++) - host :" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
     LiveClient client(clock, "127.0.0.1", o.port, &window, o.journalPath("client"), std::nullopt);
     auto bots = makeBots(clock, o.port, o.bots);
 
@@ -190,7 +202,7 @@ int runServer(const Options& o) {
 
 int runClient(const Options& o) {
     bg::os::SystemClock clock;
-    bg::sdl::SdlPlatform window("BatchGame (C++) - " + o.host + ":" + std::to_string(o.port), Config::WorldWidth, Config::WorldHeight, o.vsync);
+    bg::sdl::SdlPlatform window("BatchGame (C++) - " + o.host + ":" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
     LiveClient client(clock, o.host, o.port, &window, o.journalPath("client"), std::nullopt);
     runFrames(o, client.machine, window, [] {});
     return 0;
@@ -213,9 +225,9 @@ int replayClient(const Options& o) {
     std::ifstream in(o.requireFile(), std::ios::binary);
     if (!in) throw std::runtime_error("cannot read " + o.requireFile());
     bg::ReplayEventSource source(in);
-    bg::sdl::SdlPlatform window("BatchGame (C++) - replay", Config::WorldWidth, Config::WorldHeight, o.vsync);
+    bg::sdl::SdlPlatform window("BatchGame (C++) - replay", WindowWidth, WindowHeight, o.vsync);
     shooter::ShooterClientGame<S> game;
-    app::ClientMachine<S> client(game, clock, source, bg::NullPacketSender::instance(), &window, true);
+    app::ClientMachine<S> client(game, clock, source, bg::NullPacketSender::instance(), &window, true, projection());
     runFrames(o, client, window, [] {});
     return 0;
 }
