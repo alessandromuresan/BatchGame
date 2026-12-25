@@ -107,6 +107,10 @@ cpp/build/batchgame host --bots 3 --record match
 cpp/build/batchgame replay-server match.server.bgj
 ```
 
+Or run `powershell -ExecutionPolicy Bypass -File cpp/build.ps1 [-Config Release] [-Test]`. It deletes
+`cpp/build` entirely (keeping `saves/` and `settings.ini`, which the game stores beside the program),
+then configures and builds with GCC and Ninja. If cmake or ninja are missing, it installs them into `cpp/.tools`.
+
 Tested with MinGW-w64 GCC 12.2 (everything) and MSVC 19.52 (engine, game and tests).
 
 ## Andesite Sun port (`cpp/andesite/`)

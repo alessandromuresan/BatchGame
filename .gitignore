@@ -6,3 +6,4 @@ obj/
 *.user
 TestResults/
 cpp/build*/
+cpp/.tools/
