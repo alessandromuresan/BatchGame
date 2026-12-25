@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(BATCHGAME_BUILD_APP "Build the SDL2 executable (downloads SDL2)" ON)
 option(BATCHGAME_BUILD_TESTS "Build the tests (downloads doctest)" ON)
+option(BATCHGAME_BUILD_SHOOTER "Build batchgame, the shooter prototype (its library and tests are always built)" OFF)
 
 include(FetchContent)
 
@@ -61,17 +62,19 @@ if(BATCHGAME_BUILD_APP)
   target_link_libraries(bg_platform_sdl PUBLIC bg_engine PRIVATE SDL2::SDL2-static)
   batchgame_warnings(bg_platform_sdl)
 
-  add_executable(batchgame app/main.cpp)
-  target_link_libraries(batchgame PRIVATE bg_shooter bg_platform_os bg_platform_sdl)
-  if(MINGW)
-    target_link_options(batchgame PRIVATE -static) # runs without the MinGW runtime on PATH
+  if(BATCHGAME_BUILD_SHOOTER)
+    add_executable(batchgame app/main.cpp)
+    target_link_libraries(batchgame PRIVATE bg_shooter bg_platform_os bg_platform_sdl)
+    if(MINGW)
+      target_link_options(batchgame PRIVATE -static) # runs without the MinGW runtime on PATH
+    endif()
+    batchgame_warnings(batchgame)
   endif()
-  batchgame_warnings(batchgame)
 
   add_executable(andesite andesite/app/main.cpp)
   target_link_libraries(andesite PRIVATE bg_andesite bg_platform_os bg_platform_sdl)
   if(MINGW)
-    target_link_options(andesite PRIVATE -static)
+    target_link_options(andesite PRIVATE -static) # runs without the MinGW runtime on PATH
   endif()
   batchgame_warnings(andesite)
 endif()

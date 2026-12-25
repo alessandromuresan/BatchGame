@@ -99,7 +99,7 @@ in the simulation**. The tests also instantiate everything with `float`.
   behaved differently on every Windows backend.
 
 ```sh
-cmake -S cpp -B cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake -S cpp -B cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBATCHGAME_BUILD_SHOOTER=ON
 cmake --build cpp/build
 ctest --test-dir cpp/build --output-on-failure
 cpp/build/batchgame host --bots 3                       # same modes and flags as the .NET app
@@ -110,6 +110,8 @@ cpp/build/batchgame replay-server match.server.bgj
 Or run `powershell -ExecutionPolicy Bypass -File cpp/build.ps1 [-Config Release] [-Test]`. It deletes
 `cpp/build` entirely (keeping `saves/` and `settings.ini`, which the game stores beside the program),
 then configures and builds with GCC and Ninja. If cmake or ninja are missing, it installs them into `cpp/.tools`.
+The shooter executable, `batchgame`, is only built on request (`-DBATCHGAME_BUILD_SHOOTER=ON`, or
+`-Shooter` for the script); the shooter library and its tests are always built, since they exercise the engine.
 
 Tested with MinGW-w64 GCC 12.2 (everything) and MSVC 19.52 (engine, game and tests).
 
