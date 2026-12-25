@@ -672,8 +672,10 @@ private:
         t.animator.pose(art_->skeleton(), joints_);
         const float scale = 100.0f * view::toFloat(stats.meshScale);
         const view::Mat4 model = view::Mat4::translation({x, 0, y}) * view::Mat4::rotationY(view::Pi / 2 - facing) * view::Mat4::scaling({scale, scale, scale});
-        r.drawSkinned(m->mesh, model, joints_, tint, emissive);
+        // The x-ray silhouette first: it then only shows where the world hides the character. Drawn
+        // after, the character's own body would count as an occluder and wash it out.
         if (silhouette) r.drawSkinnedSilhouette(m->mesh, model, joints_, {200, 170, 120, 110});
+        r.drawSkinned(m->mesh, model, joints_, tint, emissive);
         return true;
     }
 

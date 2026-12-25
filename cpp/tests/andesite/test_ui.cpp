@@ -64,8 +64,10 @@ TEST_CASE_TEMPLATE("controller: clicking an item's label walks to it and picks i
     }, 1000));
     t.client().controller.pickUp(id);
     CHECK(t.client().controller.pendingPickup() == id);
-    REQUIRE(t.session.runUntil([&] { return t.snapshot().self.bag.size() == 1; }, 8000));
-    CHECK(t.snapshot().self.bag[0].name == name);
+    // Its slot is empty, so it is worn at once.
+    const size_t slot = static_cast<size_t>(items::equipSlot(t.data, item));
+    REQUIRE(t.session.runUntil([&] { return t.snapshot().self.equipped[slot].valid(); }, 8000));
+    CHECK(t.snapshot().self.equipped[slot].name == name);
     CHECK(t.client().controller.pendingPickup() == 0);
     CHECK(t.session.sim().groundItems().empty());
 }
@@ -170,6 +172,7 @@ void key(Menu& m, bg::Key k) {
 
 TEST_CASE("menu: buttons, pages, sliders, choices and the address box") {
     Settings settings;
+    settings.fullscreen = false;
     int started = 0, newCharacters = 0, video = 0, audio = 0;
     std::string joined;
     Menu::Hooks hooks;
@@ -269,6 +272,7 @@ TEST_CASE("ui: Escape opens the app's menu in game; Resume and Leave work throug
     Town<bg::Fixed12> t;
     GameUi<bg::Fixed12> ui(t.client().game, t.client().controller);
     Settings settings;
+    settings.fullscreen = false;
     Menu::Hooks hooks;
     hooks.resume = [&] { ui.closeMenu(); };
     hooks.leave = [&] { ui.requestLeave(); };

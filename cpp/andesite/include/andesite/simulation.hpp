@@ -259,6 +259,7 @@ public:
         tickProjectiles();
         tickEffects();
         tickNpcs();
+        collectGold();
 
         if (onTickCompleted) onTickCompleted(tick, events_);
         events_.clear();
@@ -1321,9 +1322,16 @@ private:
         HeroState<S>& h = hero(id);
         switch (r.type) {
         case ClientMessage::PickUp: pickUp(id, static_cast<uint16_t>(r.arg)); break;
-        case ClientMessage::Equip:
-            if (h.inv.equip(data_, r.arg)) recomputeAttributes(id);
+        case ClientMessage::Equip: {
+            // A bag potion goes to the belt; gear is worn.
+            const int i = h.inv.bagIndex(r.arg);
+            if (i >= 0 && h.inv.bag[static_cast<size_t>(i)].kind == ItemKind::Potion) {
+                if (!h.inv.beltFromBag(data_, r.arg)) feedback(id, Feedback::BagFull);
+            } else if (h.inv.equip(data_, r.arg)) {
+                recomputeAttributes(id);
+            }
             break;
+        }
         case ClientMessage::Unequip:
             if (h.inv.unequip(data_, r.small)) recomputeAttributes(id);
             break;
@@ -1351,6 +1359,26 @@ private:
         }
     }
 
+    /// Gold is picked up by walking over it (within PickupRange), no click needed.
+    void collectGold() {
+        if (groundItems_.empty()) return;
+        const S reach = toScalar<S>(data_.items().pickupRange);
+        const auto reachSq = O::mulWide(reach, reach);
+        for (int id = 0; id < Config::MaxPlayers; id++) {
+            const HeroState<S>& h = hero(id);
+            if (!h.motion.connected || !h.alive()) continue;
+            for (size_t i = 0; i < groundItems_.size();) {
+                const GroundItem& g = groundItems_[i];
+                if (g.item.kind == ItemKind::Gold && g.region == h.motion.region && bg::distanceSquared(h.motion.position, M::toVec(g.position)) <= reachSq) {
+                    const size_t before = groundItems_.size();
+                    pickUp(id, g.id); // erases it
+                    if (groundItems_.size() < before) continue;
+                }
+                i++;
+            }
+        }
+    }
+
     void pickUp(int id, uint16_t groundId) {
         HeroState<S>& h = hero(id);
         if (!h.alive()) return;
@@ -1364,11 +1392,14 @@ private:
             h.inv.addGold(item.quantity);
             outcome = Feedback::PickedUpGold;
         } else if (item.kind == ItemKind::Potion) {
-            if (!h.inv.addPotion(data_, item.base)) {
+            // The belt first; a full belt sends it to the bag.
+            if (!h.inv.addPotion(data_, item.base) && !h.inv.addToBag(data_, item)) {
                 feedback(id, Feedback::BagFull);
                 return;
             }
             outcome = Feedback::PickedUpPotion;
+        } else if (h.inv.autoEquip(data_, item)) {
+            recomputeAttributes(id); // straight into its empty slot
         } else if (!h.inv.addToBag(data_, item)) {
             feedback(id, Feedback::BagFull);
             return;

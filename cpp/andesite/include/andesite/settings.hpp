@@ -15,7 +15,7 @@ struct Settings {
     float masterVolume = 1.0f;
     float musicVolume = 0.8f;
     float effectsVolume = 1.0f;
-    bool fullscreen = false;
+    bool fullscreen = true;
     int windowWidth = 1280;
     int windowHeight = 800;
     bool vsync = true;

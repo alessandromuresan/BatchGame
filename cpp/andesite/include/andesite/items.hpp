@@ -395,6 +395,28 @@ struct Inventory {
     }
 
     /// Equip a bag item (swaps with whatever is in its slot). True if the equipment changed.
+    /// Puts an item straight into its equipment slot if that slot is empty (the second ring
+    /// slot when the first is taken). For pickups.
+    bool autoEquip(const GameData& data, const Item& item) {
+        int slot = items::equipSlot(data, item);
+        if (slot < 0 || !item.valid()) return false;
+        if (slot == static_cast<int>(ItemType::Ring) && equipped[static_cast<size_t>(slot)].valid()) slot = ItemTuning::SecondRingSlot;
+        if (equipped[static_cast<size_t>(slot)].valid()) return false;
+        equipped[static_cast<size_t>(slot)] = item;
+        version++;
+        return true;
+    }
+
+    /// A potion in the bag goes into the belt, if the belt has room for it.
+    bool beltFromBag(const GameData& data, uint32_t uid) {
+        const int i = bagIndex(uid);
+        if (i < 0 || bag[static_cast<size_t>(i)].kind != ItemKind::Potion) return false;
+        if (!addPotion(data, bag[static_cast<size_t>(i)].base)) return false;
+        bag.erase(bag.begin() + i);
+        version++;
+        return true;
+    }
+
     bool equip(const GameData& data, uint32_t uid) {
         const int i = bagIndex(uid);
         if (i < 0) return false;

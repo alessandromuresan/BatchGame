@@ -56,6 +56,7 @@ options:
   --character NAME    the character save to play (saves/NAME.sav beside the program; default Character)
   --no-save           start a fresh hero and write nothing (automated runs never save)
   --no-audio          no sound
+  --windowed          a window, not fullscreen (settings.ini decides otherwise; --frames runs are windowed)
   --volume V          effects volume 0..1 (default 1)
   --music-volume V    music volume 0..1 (default 0.8)
 debugging:
@@ -85,6 +86,7 @@ struct Options {
     int bots = 0;
     uint32_t seed = 20240611;
     bool seedGiven = false;
+    bool windowed = false;
     std::optional<std::string> record;
     std::optional<std::string> file;
     std::optional<std::string> dataDir;
@@ -144,6 +146,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--character") o.character = value();
         else if (arg == "--no-save") o.noSave = true;
         else if (arg == "--no-audio") audioSettings.enabled = false;
+        else if (arg == "--windowed") o.windowed = true;
         else if (arg == "--volume") audioSettings.effects = std::clamp(std::stof(value()), 0.0f, 1.0f);
         else if (arg == "--music-volume") audioSettings.music = std::clamp(std::stof(value()), 0.0f, 1.0f);
         else if (arg == "--ui") uiOpen = value();
@@ -328,6 +331,10 @@ private:
 };
 
 std::filesystem::path savesDir;
+std::filesystem::path settingsFile;
+
+/// Fullscreen unless asked for a window, or an automated run (screenshots keep their size).
+bool startFullscreen(const Options& o, bool setting) { return setting && !o.windowed && o.frames == 0; }
 
 /// One client: ledger -> controller -> generic client -> client game -> (optional) window.
 class ClientMachine {
@@ -532,6 +539,7 @@ int runHost(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
     LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"), o.startRegion, o.spawn);
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - host :" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
+    if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
     LiveClient client(data, clock, "127.0.0.1", o.port, &window, o.journalPath("client"), o.autoplay, o.walk);
     useCharacter(o, client);
     auto bots = makeBots(data, clock, o.port, o.bots);
@@ -567,6 +575,7 @@ int runServer(const Options& o, const andesite::GameData& data) {
 int runClient(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - " + o.host + ":" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
+    if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
     LiveClient client(data, clock, o.host, o.port, &window, o.journalPath("client"), o.autoplay, o.walk);
     useCharacter(o, client);
     runFrames(o, client.machine, window, [] {});
@@ -590,6 +599,7 @@ int replayClient(const Options& o, const andesite::GameData& data) {
     if (!in) throw std::runtime_error("cannot read " + o.requireFile());
     bg::ReplayEventSource source(in);
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - replay", WindowWidth, WindowHeight, o.vsync);
+    if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
     // A recorded --walk or --autoplay client used region-local pointer units; a person's pixels.
     ClientParts parts(data, o.walk.has_value() || o.autoplay.has_value());
     ClientMachine client(parts, clock, source, bg::NullPacketSender::instance(), &window, true);
@@ -599,16 +609,15 @@ int replayClient(const Options& o, const andesite::GameData& data) {
 
 // ---- The front end: the main menu, and games started from it -----------------------------------
 
-std::filesystem::path settingsFile;
-
 void applyVolumes(const andesite::Settings& s) {
     audioSettings.effects = s.masterVolume * s.effectsVolume;
     audioSettings.music = s.masterVolume * s.musicVolume;
 }
 
 void applyVideo(bg::sdl::SdlPlatform& window, const andesite::Settings& s, const Options& o) {
-    window.setFullscreen(s.fullscreen);
-    if (!s.fullscreen) window.setWindowSize(s.windowWidth, s.windowHeight);
+    const bool full = startFullscreen(o, s.fullscreen);
+    window.setFullscreen(full);
+    if (!full) window.setWindowSize(s.windowWidth, s.windowHeight);
     window.setPacing(s.vsync && o.vsync);
 }
 
@@ -731,7 +740,7 @@ int runFrontEnd(const Options& o, const andesite::GameData& data) {
     if (o.character != "Character") settings.character = o.character;
     bg::os::SystemClock clock;
     bg::sdl::SdlPlatform window("Andesite Sun", settings.windowWidth, settings.windowHeight, settings.vsync && o.vsync);
-    if (settings.fullscreen) window.setFullscreen(true);
+    if (startFullscreen(o, settings.fullscreen)) window.setFullscreen(true);
     applyVolumes(settings);
     andesite::SoundBank* bank = sharedSound(data);
     std::string status;

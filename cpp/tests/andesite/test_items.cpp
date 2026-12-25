@@ -312,7 +312,8 @@ TEST_CASE_TEMPLATE("items: enemies drop loot and experience; heroes pick it up i
     t.sim.teleport(0, region, first.position);
     t.request(ClientMessage::PickUp, 0, first.id);
     CHECK(std::none_of(ground.begin(), ground.end(), [&](const GroundItem& g) { return g.id == first.id; }));
-    const bool inBag = !t.hero().inv.bag.empty() || t.hero().inv.gold > 0 || !t.hero().inv.belt[0].empty();
+    const bool worn = std::any_of(t.hero().inv.equipped.begin(), t.hero().inv.equipped.end(), [](const Item& i) { return i.valid(); });
+    const bool inBag = worn || !t.hero().inv.bag.empty() || t.hero().inv.gold > 0 || !t.hero().inv.belt[0].empty();
     CHECK(inBag);
 
     // Dropping puts it back on the ground near the hero.
@@ -468,4 +469,62 @@ TEST_CASE("session: the client brings its character and trades over the network"
     bool heard = false;
     for (const auto& f : session.client(0).game.feedback()) heard = heard || f.what == Feedback::Bought;
     CHECK(heard);
+}
+
+TEST_CASE("items: pickups fill empty slots, overflow potions into the bag, and gold comes by walking over it") {
+    Town<bg::Fixed12> t;
+    const GameData& data = atest::gameData();
+    const Point at = Motion<bg::Fixed12>::toPoint(t.hero().motion.position);
+    auto dropAndTake = [&](Item item) {
+        const uint16_t id = t.sim.dropItem(0, at, std::move(item));
+        REQUIRE(id != 0);
+        t.request(ClientMessage::PickUp, 0, id);
+        return id;
+    };
+
+    // Gear goes straight into its empty slot (and counts at once); a second one of the same kind goes to the bag.
+    const ItemRarity normal = ItemRarity::Normal;
+    Item first = items::roll(data, 1, t.sim.lootRandom(), t.sim.uids(), &normal);
+    const int slot = items::equipSlot(data, first);
+    REQUIRE(slot >= 0);
+    dropAndTake(first);
+    CHECK(t.hero().inv.equipped[static_cast<size_t>(slot)].uid == first.uid);
+    CHECK(t.hero().inv.bag.empty());
+    Item second = first;
+    second.uid = 0; // a fresh uid
+    dropAndTake(second);
+    if (slot == static_cast<int>(ItemType::Ring)) {
+        CHECK(t.hero().inv.equipped[ItemTuning::SecondRingSlot].valid()); // the second ring slot
+    } else {
+        CHECK(t.hero().inv.bag.size() == 1);
+    }
+
+    // Potions fill the belt; once it is full they go to the bag.
+    const int healing = items::findPotion(data, "HealingPotion");
+    const int beltRoom = static_cast<int>(t.hero().inv.belt.size()) * std::max(data.items().beltStack, 1);
+    const size_t bagBefore = t.hero().inv.bag.size();
+    for (int i = 0; i < beltRoom; i++) dropAndTake(items::makePotion(data, healing, t.sim.uids()));
+    CHECK(t.hero().inv.bag.size() == bagBefore);
+    dropAndTake(items::makePotion(data, healing, t.sim.uids()));
+    REQUIRE(t.hero().inv.bag.size() == bagBefore + 1);
+    CHECK(t.hero().inv.bag.back().kind == ItemKind::Potion);
+    CHECK(t.sim.groundItems().empty());
+
+    // Clicking a bag potion moves it into the belt once there is room.
+    const uint32_t bagPotion = t.hero().inv.bag.back().uid;
+    t.request(ClientMessage::Equip, 0, bagPotion);
+    CHECK(t.hero().inv.bagIndex(bagPotion) >= 0); // still full
+    t.request(ClientMessage::UsePotion, 0);
+    t.request(ClientMessage::Equip, 0, bagPotion);
+    CHECK(t.hero().inv.bagIndex(bagPotion) < 0);
+    CHECK(t.hero().inv.bag.size() == bagBefore);
+
+    // Gold within reach is collected by the next tick, no request needed; farther gold waits.
+    const int gold = t.hero().inv.gold;
+    t.sim.dropItem(0, {at.x + 40, at.y}, items::makeGold(25, t.sim.uids()));
+    const uint16_t far = t.sim.dropItem(0, {at.x + 1500, at.y}, items::makeGold(7, t.sim.uids()));
+    t.step();
+    CHECK(t.hero().inv.gold == gold + 25);
+    REQUIRE(t.sim.groundItems().size() == 1);
+    CHECK(t.sim.groundItems()[0].id == far);
 }

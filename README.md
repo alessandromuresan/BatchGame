@@ -190,7 +190,9 @@ same scalar template as the shooter, so it runs in fixed point and contains no f
 
   Enemies drop loot and share experience with the heroes near them, as in the original. Levels
   give stat and skill points. The hero has a bag, nine equipment slots (two rings), a potion belt
-  that heals over the potion's duration, and gold. Equipment and stats feed the attributes. Ciotin
+  that heals over the potion's duration, and gold. Unlike the original, picked-up gear goes
+  straight into its slot when that slot is empty, potions overflow from a full belt into the
+  bag, and gold is collected by walking over it. Equipment and stats feed the attributes. Ciotin
   sells a restocking stock and potions, and buys items back. Slaying every level's boss completes
   the game and shows the ending.
 
