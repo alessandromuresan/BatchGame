@@ -217,8 +217,8 @@ private:
         const float distance = std::sqrt(dx * dx + dy * dy);
         const float gain = distance <= radius ? 1.0f : 1.0f - (distance - radius) / falloff;
         if (gain <= 0.01f) return std::nullopt;
-        // The camera looks along (1, 1): screen right is (1, -1) / sqrt 2.
-        const float across = (dx - dy) * 0.70710678f;
+        // The camera looks along (1, 1): screen right is (-1, 1) / sqrt 2.
+        const float across = (dy - dx) * 0.70710678f;
         const float pan = std::clamp(across / (radius + falloff * 0.5f), -0.8f, 0.8f);
         return std::pair{gain, pan};
     }

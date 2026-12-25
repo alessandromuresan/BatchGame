@@ -830,8 +830,9 @@ private:
         // Map projection: the camera's view direction (yaw 45), forward squashed.
         const float cx = w_ / 2, cy = h_ / 2;
         const float k = Tuning::AutomapScale;
-        const float rx = std::cos(0.785398f), ry = -std::sin(0.785398f); // camera right in (x, y)
-        const float fx = std::cos(0.785398f), fy = std::sin(0.785398f);  // camera forward
+        // The view's camera (yaw 45) looks along (1, 1); screen right is cross(forward, up) = (-1, 1).
+        const float rx = -0.70710678f, ry = 0.70710678f; // camera right in (x, y)
+        const float fx = 0.70710678f, fy = 0.70710678f;  // camera forward (up on the map)
         auto project = [&](float x, float y) {
             const float dx = x - static_cast<float>(me.x), dy = y - static_cast<float>(me.y);
             return std::pair<float, float>{cx + (dx * rx + dy * ry) * k, cy - (dx * fx + dy * fy) * Tuning::AutomapSquash * k};

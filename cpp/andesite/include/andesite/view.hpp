@@ -448,15 +448,6 @@ public:
             r.drawMesh(mesh(item.shape), item.matrix, item.color, item.emissive);
         }
 
-        // Destination marker.
-        if (controller_ != nullptr) {
-            if (const auto dest = controller_->destination()) {
-                const float pulse = 0.8f + 0.2f * std::sin(static_cast<float>(nowMs) / 120.0f);
-                r.drawMesh(cylinder_, Mat4::translation({static_cast<float>(dest->x), 1, static_cast<float>(dest->y)}) * Mat4::scaling({22 * pulse, 2, 22 * pulse}),
-                           {220, 200, 150, 255}, 0.8f);
-            }
-        }
-
         // Heroes in this region: the local one predicted, the others between the last two snapshots.
         const Snapshot* previous = game_.previous();
         const float intervalMs = 1000.0f * Config::SnapshotIntervalTicks / Config::TicksPerSecond;
