@@ -6,5 +6,3 @@ obj/
 *.user
 TestResults/
 cpp/build*/
-# The music is the author's own (32 MB): kept local, see cpp/andesite/assets/audio/README.md.
-cpp/andesite/assets/audio/music/

@@ -224,8 +224,8 @@ same scalar template as the shooter, so it runs in fixed point and contains no f
   The director turns what the client sees into those events: actions, footsteps, loot falling,
   bolt impacts, the charge warning, pickups, trading, levels, portals, the boss's death and UI
   panels. It also picks the music loop for where you are, and cross-fades it.
-  `andesite/assets/audio/sfx/` holds the original's CC0 effects. The music stays out of git
-  (see `assets/audio/README.md`).
+  `andesite/assets/audio/sfx/` holds the original's CC0 effects. The music is in
+  `assets/audio/music/` (see `assets/audio/README.md`).
 - **Menus.** Run with no mode, `andesite` opens the original's main menu (`andesite/menu.hpp`):
   - Start hosts a game on `--port` with a new world seed. Join Game connects to a typed
     address. New Character puts the save aside.
