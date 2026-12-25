@@ -74,6 +74,31 @@ TEST_CASE("the camera's projection and its picking ray are inverses") {
     CHECK(hit->z == doctest::Approx(-50).epsilon(0.001));
 }
 
+TEST_CASE("UE's filmic tone curve: mid grey stays put, it rises, it never passes white") {
+    using bg::gfx::Vec3f;
+    // UE matches 0.18 in to 0.18 out; grey stays grey (the colour matrices keep white).
+    const Vec3f mid = bg::gfx::filmicToneCurve({0.18f, 0.18f, 0.18f});
+    CHECK(mid.x == doctest::Approx(0.18).epsilon(0.02));
+    CHECK(mid.y == doctest::Approx(mid.x).epsilon(0.01));
+    CHECK(mid.z == doctest::Approx(mid.x).epsilon(0.01));
+    float last = -1;
+    for (float x = 0.001f; x < 1000; x *= 1.5f) {
+        const float y = bg::gfx::filmicToneCurve({x, x, x}).y;
+        CHECK(y > last);
+        CHECK(y <= 1.05f); // the shoulder ends at 1 + its white clip
+        last = y;
+    }
+    CHECK(bg::gfx::encodeSrgb(0.0f) == 0.0f);
+    CHECK(bg::gfx::encodeSrgb(1.0f) == doctest::Approx(1.0));
+
+    // Emissive colours: the radiance whose display is the colour (exposure divided out).
+    bg::gfx::Lighting l;
+    l.exposure = 2;
+    for (float v : {0.1f, 0.5f, 0.9f}) CHECK(l.display(Vec3f{1, 1, 1} * l.emitted(v)).x == doctest::Approx(v).epsilon(0.01));
+    CHECK(l.emitted(0) == 0.0f);
+    CHECK(l.emitted(1) == doctest::Approx(l.emitted(0.96f))); // capped short of white
+}
+
 TEST_CASE("mesh triangles wind counter-clockwise seen from outside") {
     using namespace bg::gfx;
     for (const MeshData& mesh : {meshes::box(), meshes::cylinder(16), meshes::sphere(8, 10)}) {

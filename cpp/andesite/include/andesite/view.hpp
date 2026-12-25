@@ -278,7 +278,7 @@ struct LightTuning {
     static constexpr float Vignette = 0.6f;
     static constexpr float MoonLux = 0.6f;
     static constexpr float MoonPitch = -50, MoonYaw = 30; // degrees, UE rotator
-    static constexpr float HeroCandela = 70, HeroRadius = 1100, HeroHeight = 450;
+    static constexpr float HeroCandela = 70, HeroRadius = 1100, HeroHeight = 450; // above the capsule's centre
     static constexpr float TorchCandela = 15, TorchRadius = 900, TorchHeight = 220;
     static constexpr float TownCandela = 60, TownRadius = 2600, TownHeight = 700;
     static constexpr float ProjectileCandela = 30, ProjectileRadius = 450;
@@ -286,12 +286,20 @@ struct LightTuning {
     static constexpr float TelegraphCandela = 25;
     // Not in the original's code: its emissive portal veils lit the floor through Lumen.
     static constexpr float PortalCandela = 12, PortalRadius = 700;
+    // UE's default bloom (the original's post-process volume leaves it alone).
+    static constexpr float Bloom = 0.675f;
+    // Every surface: the original's M_PSXBase (rough, low specular).
+    static constexpr float Roughness = 0.95f, Specular = 0.2f;
 };
+
+/// The original's surface material; `casts` false for what it marks SetCastShadow(false).
+inline bg::gfx::Surface surface(bool casts = true) { return {LightTuning::Roughness, LightTuning::Specular, 0, casts}; }
 
 inline bg::gfx::Lighting regionLighting(const Region& region) {
     bg::gfx::Lighting l;
     l.exposure = LightTuning::Exposure;
     l.vignette = LightTuning::Vignette;
+    l.bloom = LightTuning::Bloom;
     l.fogColor = linear(region.theme.fogColor);
     l.fogDensity = toFloat(region.theme.fogDensity);
     if (region.kind != RegionKind::Dungeon) {
@@ -441,6 +449,7 @@ public:
         r.beginFrame({static_cast<uint8_t>(sky.x * 255), static_cast<uint8_t>(sky.y * 255), static_cast<uint8_t>(sky.z * 255), 255}, camera_);
         gatherLights(*world, region, *latest, hx, hy, nowMs);
         r.setLighting(lighting_);
+        r.setSurface(view::surface());
         for (const DrawItem& item : scene_) {
             // Cull what is far off screen (the camera sees ~2500 uu around the hero).
             const float dx = item.matrix.m[12] - hx, dz = item.matrix.m[14] - hy;
@@ -540,6 +549,7 @@ private:
         using view::Mat4;
         itemAnchors_.clear();
         const ItemsDef& d = game_.data().items();
+        r.setSurface(view::surface(false));
         for (const SnapshotGroundItem& g : latest.groundItems) {
             const float x = static_cast<float>(g.x), y = static_cast<float>(g.y);
             // The original's pickup: one flat block (32 x 20 x 8 uu) in the base's or potion's colour, gold for gold.
@@ -566,6 +576,7 @@ private:
             }
             itemAnchors_.push_back(a);
         }
+        r.setSurface(view::surface());
     }
 
     /// Ciotin and his helper in town (skinned, else capsules), with their name anchors.
@@ -685,17 +696,19 @@ private:
         using view::Vec3f;
         auto& points = lighting_.points;
         points.clear();
-        auto add = [&](float x, float height, float y, Vec3f color, float candela, float radius) {
+        auto add = [&](float x, float height, float y, Vec3f color, float candela, float radius, bool shadow = false) {
             if (candela <= 0) return;
             const float dx = x - hx, dy = y - hy;
             if (dx * dx + dy * dy > (radius + 3000) * (radius + 3000)) return;
-            points.push_back({{x, height, y}, color, candela, radius});
+            points.push_back({{x, height, y}, color, candela, radius, shadow});
         };
+        // The hero's light hangs HeroHeight above the capsule's centre, half its height off the floor.
+        const float heroLight = T::HeroHeight + static_cast<float>(game_.data().character("Hero").halfHeight());
         for (const SnapshotHero& h : latest.heroes)
             if (h.connected && !h.dead && h.region == region.index) {
                 const bool me = &h == &latest.heroes[static_cast<size_t>(std::max(game_.localPlayerId(), 0))];
                 const float x = me ? hx : static_cast<float>(h.x) / 16, y = me ? hy : static_cast<float>(h.y) / 16;
-                add(x, T::HeroHeight, y, {1.0f, 0.84f, 0.67f}, T::HeroCandela, T::HeroRadius);
+                add(x, heroLight, y, {1.0f, 0.84f, 0.67f}, T::HeroCandela, T::HeroRadius, true); // the only shadowed lights, as in the original
             }
         const Vec3f accent = view::linear(region.theme.accentColor);
         for (const Point t : region.layout.torches) add(static_cast<float>(t.x), T::TorchHeight, static_cast<float>(t.y), accent, T::TorchCandela, T::TorchRadius);
@@ -770,6 +783,7 @@ private:
         using view::Mat4;
         const auto& abilities = game_.data().abilities();
         const float elapsedTicks = sinceSnapshotMs * Config::TicksPerSecond / 1000.0f;
+        r.setSurface(view::surface(false));
         for (const SnapshotEffect& e : latest.effects) {
             const float x = static_cast<float>(e.x) / 16, y = static_cast<float>(e.y) / 16;
             const float age = std::clamp((static_cast<float>(e.ageTicks) + elapsedTicks) / std::max<float>(1, e.lifeTicks), 0.0f, 1.0f);
@@ -801,6 +815,7 @@ private:
             }
             }
         }
+        r.setSurface(view::surface());
     }
 
     /// Placeholder HUD until the UI toolkit (step 5): life and mana bars, the skill slots with
@@ -859,7 +874,9 @@ private:
 
     void drawCapsule(bg::IRenderer& r, float x, float y, float facing, float radius, float height, bg::Color color, float emissive) {
         using view::Mat4;
+        r.setSurface(view::surface(false));
         r.drawMesh(sphere_, Mat4::translation({x, 1, y}) * Mat4::scaling({radius * 1.05f, 2, radius * 1.05f}), {0, 0, 0, 255}, 1.0f);
+        r.setSurface(view::surface());
         r.drawMesh(cylinder_, Mat4::translation({x, 0, y}) * Mat4::scaling({radius, height * 0.83f, radius}), color, emissive);
         r.drawMesh(sphere_, Mat4::translation({x, height * 0.83f + radius * 0.5f, y}) * Mat4::scaling({radius * 0.65f, radius * 0.65f, radius * 0.65f}),
                    color.scale(1.1f), emissive);
@@ -878,7 +895,9 @@ private:
                        color, 0.1f);
             return;
         }
+        r.setSurface(view::surface(false));
         r.drawMesh(sphere_, Mat4::translation({x, 1, y}) * Mat4::scaling({42, 2, 42}), {0, 0, 0, 255}, 1.0f); // shadow
+        r.setSurface(view::surface());
         r.drawMesh(cylinder_, Mat4::translation({x, 0, y}) * Mat4::scaling({40, 150, 40}), color, 0.15f);
         r.drawMesh(sphere_, Mat4::translation({x, 170, y}) * Mat4::scaling({26, 26, 26}), color.scale(1.1f), 0.15f);
         const float fx = std::cos(facing), fy = std::sin(facing);

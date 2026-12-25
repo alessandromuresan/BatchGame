@@ -173,13 +173,27 @@ same scalar template as the shooter, so it runs in fixed point and contains no f
   - `andesite/character_art.hpp` ports the original's animation rules. Clips switch at once.
     Locomotion follows the speed: Idle, Move scaled by `MoveAnimSpeed`, and Run. One-shot actions
     come from the snapshot's action sequence. Death holds its last frame.
-- **Lighting.** `IRenderer::setLighting` lights a frame roughly the way UE does: Lambertian
-  surfaces, inverse-square candela point lights, exponential height fog, a fixed exposure, a
-  filmic tone curve and a vignette. The view sets up the original's lights:
+- **Lighting.** `IRenderer::setLighting` lights a frame the way UE does:
+  - UE's default lit shading: Lambert diffuse and GGX specular, set per draw with
+    `setSurface` (roughness, specular, metallic, whether it casts shadows);
+  - inverse-square candela point lights and a directional light;
+  - shadows from the sun (one orthographic map around the camera) and from up to four point
+    lights that ask for one (a cube map each, filtered);
+  - exponential height fog;
+  - bloom in UE's manner: a 7-level downsample and upsample chain, weighted like UE's six bloom
+    tints, at UE's default intensity;
+  - a fixed exposure, UE's cos⁴ vignette and UE's filmic tone curve (default settings, in
+    ACES AP1; its glow and red tweaks are left out), all in linear HDR.
+
+  The renderer records a frame's draws and plays them back in `endFrame`, as the shadow maps need
+  every caster before shading starts. The view sets up the original's lights and materials:
   - dim moonlight outdoors only;
-  - the hero light (70 cd at 450 uu);
-  - torches, the town light and the boss glow;
-  - lights for projectiles, bursts and the charge telegraph.
+  - the hero light, 70 cd, 450 uu above the capsule's centre, and the only point light that casts
+    shadows, as in the original;
+  - torches, the town light and the boss glow, all unshadowed;
+  - lights for projectiles, bursts and the charge telegraph;
+  - every surface as the original's M_PSXBase (roughness 0.95, specular 0.2); ground items and
+    floor effects cast no shadow.
 
   The original also used Lumen global illumination. To stand in for it, the falloff near each
   light is softened and portals get a small light of their own.

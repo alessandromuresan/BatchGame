@@ -127,14 +127,27 @@ struct PointLight {
     Vec3f color{1, 1, 1}; // linear
     float intensity = 0;  // candela
     float radius = 1000;  // attenuation radius, world units
+    bool castsShadow = false; // the first Lighting::MaxShadowedLights that do get a shadow map
 };
 
-/// A scene lit the way UE lights it, roughly: Lambertian surfaces, a directional light and
-/// inverse-square point lights (illuminance in lux, 100 world units to the metre), exponential
-/// height fog, a fixed exposure and a filmic tone curve. Colours given to draw calls are the
-/// surfaces' albedo (sRGB-encoded); emissive surfaces show their colour as it is.
+/// How a surface reflects light, as UE's default lit material does (its base colour comes with
+/// each draw). The defaults are UE's.
+struct Surface {
+    float roughness = 0.5f;
+    float specular = 0.5f; // reflectance at normal incidence is 0.08 * specular
+    float metallic = 0;
+    bool castsShadow = true; // only opaque draws ever do
+};
+
+/// A scene lit the way UE lights it: its default lit shading (Lambert diffuse, GGX specular), a
+/// directional light and inverse-square point lights (illuminance in lux, 100 world units to the
+/// metre), shadows from the sun and from the point lights that ask for one, exponential height
+/// fog, bloom, a fixed exposure, a vignette and UE's filmic tone curve. Colours given to draw
+/// calls are the surfaces' base colour (sRGB-encoded); emissive surfaces show their colour about
+/// as it is (and glow, through the bloom). A lit frame's background is the fog colour.
 struct Lighting {
     static constexpr int MaxPointLights = 32;
+    static constexpr int MaxShadowedLights = 4;
     Vec3f ambient{};           // lux from all around
     Vec3f sunDirection{0, 1, 0}; // toward the light
     Vec3f sunColor{};          // colour * lux
@@ -143,11 +156,23 @@ struct Lighting {
     float fogHeightFalloff = 0.2f;
     float exposure = 1;
     float vignette = 0; // as UE's VignetteIntensity
+    float bloom = 0;    // as UE's BloomIntensity (UE's default is 0.675)
+    bool sunShadow = true;
     std::vector<PointLight> points; // the first MaxPointLights are used
 
-    /// A linear radiance as the display shows it (exposure, tone curve, sRGB): clear colours.
+    /// A linear radiance as the display shows it (exposure, tone curve, sRGB; no bloom or vignette).
     Vec3f display(Vec3f radiance) const;
+    /// The grey radiance the display shows as `value` (0..1, sRGB-encoded): what an emissive
+    /// surface of that colour emits. Capped short of white, where the curve has no inverse.
+    float emitted(float value) const;
 };
+
+/// UE's filmic tone curve with its default settings (slope 0.88, toe 0.55, shoulder 0.26, black
+/// clip 0, white clip 0.04), applied in the ACES AP1 space as UE does: linear sRGB in, linear
+/// sRGB out (before the transfer function). UE's ACES glow and red tweaks are left out.
+Vec3f filmicToneCurve(Vec3f linear);
+/// The sRGB transfer function (linear 0..1 to encoded 0..1).
+float encodeSrgb(float linear);
 
 /// Unit primitives; place them with a model matrix.
 namespace meshes {

@@ -9,6 +9,7 @@
 #include "andesite/menu.hpp"
 #include "andesite/settings.hpp"
 #include "andesite/ui.hpp"
+#include "andesite/view.hpp"
 #include "harness.hpp"
 
 using namespace andesite;
@@ -70,6 +71,64 @@ TEST_CASE_TEMPLATE("controller: clicking an item's label walks to it and picks i
     CHECK(t.snapshot().self.equipped[slot].name == name);
     CHECK(t.client().controller.pendingPickup() == 0);
     CHECK(t.session.sim().groundItems().empty());
+}
+
+TEST_CASE_TEMPLATE("view: lit as the original: only heroes' lights cast shadows, ground items cast none", S, bg::Fixed12, float) {
+    // Records the lighting and the surface of each mesh draw.
+    class LightingRenderer final : public bg::IRenderer {
+    public:
+        int width() const override { return 1280; }
+        int height() const override { return 800; }
+        bg::MeshId uploadMesh(const bg::gfx::MeshData&) override { return 0; }
+        void beginFrame(bg::Color, const bg::gfx::Camera&) override { surface = {}; }
+        void drawMesh(bg::MeshId, const bg::gfx::Mat4& model, bg::Color, float) override { draws.push_back({model, surface}); }
+        void drawSilhouette(bg::MeshId, const bg::gfx::Mat4&, bg::Color) override {}
+        bg::MeshId uploadSkinnedMesh(const bg::gfx::SkinnedMeshData&) override { return 0; }
+        void drawSkinned(bg::MeshId, const bg::gfx::Mat4& model, std::span<const bg::gfx::Mat4>, bg::Color, float) override { draws.push_back({model, surface}); }
+        void drawSkinnedSilhouette(bg::MeshId, const bg::gfx::Mat4&, std::span<const bg::gfx::Mat4>, bg::Color) override {}
+        void setLighting(const bg::gfx::Lighting& l) override { lighting = l; }
+        void setSurface(const bg::gfx::Surface& s) override { surface = s; }
+        bg::TextureId uploadTexture(const bg::gfx::Image&) override { return 1; }
+        void drawImage(bg::TextureId, float, float, float, float, float, float, float, float, bg::Color) override {}
+        void fillRect(float, float, float, float, bg::Color) override {}
+        void fillCircle(float, float, float, bg::Color) override {}
+        void endFrame() override {}
+        struct Recorded {
+            bg::gfx::Mat4 model;
+            bg::gfx::Surface surface;
+        };
+        std::vector<Recorded> draws;
+        bg::gfx::Lighting lighting;
+        bg::gfx::Surface surface;
+    };
+
+    Town<S> t;
+    const Point at = t.hero();
+    Item item = items::roll(t.data, 1, t.session.sim().lootRandom(), t.session.sim().uids());
+    const uint16_t id = t.session.sim().dropItem(0, {at.x + 300, at.y}, item);
+    REQUIRE(t.session.runUntil([&] {
+        for (const auto& g : t.snapshot().groundItems)
+            if (g.id == id) return true;
+        return false;
+    }, 1000));
+
+    GameView<S> view(t.client().game, 1280, 800);
+    LightingRenderer r;
+    view.render(r, t.session.clock.now);
+    int shadowed = 0;
+    for (const auto& p : r.lighting.points) shadowed += p.castsShadow ? 1 : 0;
+    CHECK(shadowed == 1); // the hero's
+    CHECK(r.lighting.bloom == doctest::Approx(0.675));
+    bool sawItem = false;
+    for (const auto& d : r.draws) {
+        CHECK(d.surface.roughness == doctest::Approx(0.95)); // the original's M_PSXBase
+        if (std::abs(d.model.m[12] - static_cast<float>(at.x + 300)) < 1 && std::abs(d.model.m[14] - static_cast<float>(at.y)) < 1 && d.model.m[13] < 10) {
+            sawItem = true;
+            CHECK_FALSE(d.surface.castsShadow);
+        }
+    }
+    CHECK(sawItem);
+    CHECK(std::any_of(r.draws.begin(), r.draws.end(), [](const auto& d) { return d.surface.castsShadow; }));
 }
 
 TEST_CASE_TEMPLATE("controller: clicking the vendor walks there, greets and opens the shop", S, bg::Fixed12, float) {

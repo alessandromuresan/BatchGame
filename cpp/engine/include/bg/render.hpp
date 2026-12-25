@@ -53,6 +53,9 @@ public:
     /// Switches this frame's meshes to physically based lighting (call after beginFrame).
     /// Without it, meshes get the plain look: one fixed light, colours as given.
     virtual void setLighting(const gfx::Lighting& lighting) = 0;
+    /// The surface of the mesh draws that follow, until the next call (beginFrame resets it to
+    /// UE's default material). Only the lit look uses it.
+    virtual void setSurface(const gfx::Surface& surface) { (void)surface; }
 
     virtual void fillRect(float x, float y, float width, float height, Color color) = 0;
     virtual void fillCircle(float centerX, float centerY, float radius, Color color) = 0;

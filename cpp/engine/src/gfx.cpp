@@ -5,13 +5,64 @@
 
 namespace bg::gfx {
 
+namespace {
+// The colour spaces (UE's TonemapCommon / ACES): linear sRGB (D65) to AP1 (D60) and back.
+constexpr float SrgbToAp1[9] = {0.61319f, 0.33951f, 0.04737f, 0.07021f, 0.91634f, 0.01345f, 0.02062f, 0.10957f, 0.86961f};
+constexpr float Ap1ToSrgb[9] = {1.70505f, -0.62179f, -0.08326f, -0.13026f, 1.14080f, -0.01055f, -0.02400f, -0.12897f, 1.15297f};
+constexpr Vec3f Ap1Luma{0.2722287f, 0.6740818f, 0.0536895f};
+
+Vec3f apply(const float (&m)[9], Vec3f v) {
+    return {m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z, m[6] * v.x + m[7] * v.y + m[8] * v.z};
+}
+Vec3f lerp(float a, Vec3f b, float t) { return {a + (b.x - a) * t, a + (b.y - a) * t, a + (b.z - a) * t}; }
+
+float filmicChannel(float x) {
+    constexpr float Slope = 0.88f, Toe = 0.55f, Shoulder = 0.26f, BlackClip = 0, WhiteClip = 0.04f;
+    constexpr float ToeScale = 1 + BlackClip - Toe, ShoulderScale = 1 + WhiteClip - Shoulder;
+    const float bt = (0.18f + BlackClip) / ToeScale - 1;
+    const float toeMatch = std::log10(0.18f) - 0.5f * std::log((1 + bt) / (1 - bt)) * (ToeScale / Slope);
+    const float straightMatch = (1 - Toe) / Slope - toeMatch;
+    const float shoulderMatch = Shoulder / Slope - straightMatch;
+    const float l = std::log10(std::max(x, 1e-10f));
+    const float straight = Slope * (l + straightMatch);
+    const float toe = l < toeMatch ? -BlackClip + 2 * ToeScale / (1 + std::exp(-2 * Slope / ToeScale * (l - toeMatch))) : straight;
+    const float shoulder = l > shoulderMatch ? 1 + WhiteClip - 2 * ShoulderScale / (1 + std::exp(2 * Slope / ShoulderScale * (l - shoulderMatch))) : straight;
+    float t = std::clamp((l - toeMatch) / (shoulderMatch - toeMatch), 0.0f, 1.0f);
+    if (shoulderMatch < toeMatch) t = 1 - t;
+    t = (3 - 2 * t) * t * t;
+    return toe + (shoulder - toe) * t;
+}
+} // namespace
+
+Vec3f filmicToneCurve(Vec3f linear) {
+    Vec3f c = apply(SrgbToAp1, linear);
+    c = lerp(dot(c, Ap1Luma), c, 0.96f); // UE's RRT saturation
+    c = {filmicChannel(c.x), filmicChannel(c.y), filmicChannel(c.z)};
+    c = lerp(dot(c, Ap1Luma), c, 0.93f); // and its post-curve desaturation
+    c = {std::max(c.x, 0.0f), std::max(c.y, 0.0f), std::max(c.z, 0.0f)};
+    const Vec3f out = apply(Ap1ToSrgb, c);
+    return {std::max(out.x, 0.0f), std::max(out.y, 0.0f), std::max(out.z, 0.0f)};
+}
+
+float encodeSrgb(float linear) {
+    const float x = std::clamp(linear, 0.0f, 1.0f);
+    return x <= 0.0031308f ? 12.92f * x : 1.055f * std::pow(x, 1 / 2.4f) - 0.055f;
+}
+
 Vec3f Lighting::display(Vec3f radiance) const {
-    auto curve = [this](float x) {
-        x *= exposure;
-        const float mapped = std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f);
-        return std::pow(mapped, 1.0f / 2.2f);
-    };
-    return {curve(radiance.x), curve(radiance.y), curve(radiance.z)};
+    const Vec3f mapped = filmicToneCurve(radiance * exposure);
+    return {encodeSrgb(mapped.x), encodeSrgb(mapped.y), encodeSrgb(mapped.z)};
+}
+
+float Lighting::emitted(float value) const {
+    const float target = std::clamp(value, 0.0f, 0.96f);
+    if (target <= 0) return 0;
+    float lo = -6, hi = 3; // log10 of the radiance after exposure
+    for (int i = 0; i < 40; i++) {
+        const float mid = 0.5f * (lo + hi);
+        (encodeSrgb(filmicToneCurve(Vec3f{1, 1, 1} * std::pow(10.0f, mid)).x) < target ? lo : hi) = mid;
+    }
+    return std::pow(10.0f, 0.5f * (lo + hi)) / std::max(exposure, 1e-6f);
 }
 
 Mat4 Mat4::identity() {
