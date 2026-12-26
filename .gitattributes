@@ -1,1 +1,3 @@
 *.bin binary
+# Pixels, not text: never touch their line endings.
+*.ppm binary
