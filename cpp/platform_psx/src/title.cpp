@@ -4,6 +4,7 @@
 
 #include "card.hpp"
 #include "directions.hpp"
+#include "sounds.hpp"
 #include "style.hpp"
 
 namespace psx {
@@ -66,8 +67,10 @@ Choice chooseCharacter(Screen& screen, Pad& pad, const char* hero) {
         } else if (cross) {
             Choice choice;
             choice.slot = usable ? cursor : -1;
-            const card::Status s = chosen.used ? card::load(cursor, &choice.save) : card::Status::Ok;
+            card::Settings settings;
+            const card::Status s = chosen.used ? card::load(cursor, &choice.save, &settings) : card::Status::Ok;
             if (s == card::Status::Ok) {
+                if (chosen.used) sounds.setVolumes(settings.effects, settings.music);
                 pad.ignoreHeld();
                 return choice;
             }
@@ -75,6 +78,7 @@ Choice chooseCharacter(Screen& screen, Pad& pad, const char* hero) {
             status = card::list(entries);
         }
 
+        sounds.update();
         screen.beginFrame();
         screen.text(Middle, 40, "ANDESITE SUN", style::Gold, Align::Center, 3);
         const char cross_[] = {font::Cross, ' ', '\0'}, square[] = {font::Square, ' ', '\0'}, circle[] = {font::Circle, ' ', '\0'};

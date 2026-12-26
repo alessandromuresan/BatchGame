@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "sounds.hpp"
+
 namespace psx {
 
 using namespace andesite;
@@ -21,6 +23,7 @@ int atRank(Num value, Num scale, Num perRank, int rank) {
 } // namespace
 
 void Menus::open(Page page) {
+    if (!isOpen()) sounds.play("UI.Open");
     page_ = page;
     cursor_ = 0;
     layOut();
@@ -30,6 +33,11 @@ void Menus::open(Page page) {
             cursor_ = i;
             break;
         }
+}
+
+void Menus::close() {
+    page_ = Page::None;
+    sounds.play("UI.Close");
 }
 
 void Menus::openShop(int npc) {
@@ -82,7 +90,7 @@ void Menus::layOut() {
         for (int i = 0; i < MaxHeroSkills && i < static_cast<int>(sim_.data().progression().skills.size()); i++) add(Left, 144 + i * 22, 11, 10, What::Skill, i);
         break;
     case Page::Game:
-        for (int i = 0; i < 3; i++) add(Middle - 60, 80 + i * 18, 120, 14, static_cast<What>(static_cast<int>(What::Resume) + i), 0);
+        for (int i = 0; i < 5; i++) add(Middle - 60, 70 + i * 20, 120, 14, static_cast<What>(static_cast<int>(What::Resume) + i), 0);
         break;
     case Page::Ending:
         add(Middle - 60, 172, 120, 14, What::Resume, 0);
@@ -132,6 +140,15 @@ const Item* Menus::itemAt(const Cell& cell) {
     return item != nullptr && item->valid() ? item : nullptr;
 }
 
+/// Left and right on a volume.
+bool Menus::adjust(int by) {
+    if (count_ == 0 || (cells_[cursor_].what != What::Music && cells_[cursor_].what != What::Effects)) return false;
+    const bool music = cells_[cursor_].what == What::Music;
+    sounds.setVolumes(sounds.effects() + (music ? 0 : by), sounds.music() + (music ? by : 0));
+    if (!music) sounds.play("Item.PickUp");
+    return true;
+}
+
 /// Cross, or the `second` thing one can do: Square.
 void Menus::act(bool second) {
     if (count_ == 0) return;
@@ -140,6 +157,7 @@ void Menus::act(bool second) {
         if (!second) request(cell.what == What::Stat ? ClientMessage::SpendStat : ClientMessage::SpendSkill, cell.index, 0);
         return;
     }
+    if (cell.what == What::Music || cell.what == What::Effects) return;
     if (cell.what == What::Resume || cell.what == What::Save || cell.what == What::Leave) {
         if (second) return;
         if (cell.what != What::Resume) wish_ = cell.what == What::Save ? Wish::Save : Wish::Leave;
@@ -168,8 +186,8 @@ void Menus::update(const Pad& pad) {
     if (pad.pressed(PAD_R1)) return turn(1);
     if (pad.repeated(PAD_UP)) move(0, -1);
     if (pad.repeated(PAD_DOWN)) move(0, 1);
-    if (pad.repeated(PAD_LEFT)) move(-1, 0);
-    if (pad.repeated(PAD_RIGHT)) move(1, 0);
+    if (pad.repeated(PAD_LEFT) && !adjust(-1)) move(-1, 0);
+    if (pad.repeated(PAD_RIGHT) && !adjust(1)) move(1, 0);
     if (pad.pressed(PAD_CROSS)) act(false);
     if (pad.pressed(PAD_SQUARE)) act(true);
 }
@@ -301,6 +319,16 @@ void Menus::drawDetails(Screen& screen, const Item& item, int x, const char* hea
 void Menus::drawOptions(Screen& screen) {
     for (int i = 0; i < count_; i++) {
         const Cell& c = cells_[i];
+        if (c.what == What::Music || c.what == What::Effects) {
+            // A bar over the whole cell, with the name on it.
+            const bool music = c.what == What::Music;
+            const int level = music ? sounds.music() : sounds.effects();
+            screen.text(Middle, c.y + 3, music ? "Music" : "Effects", i == cursor_ ? style::Chosen : style::Text, Align::Center);
+            if (level > 0) screen.bar(c.x, c.y, c.w * level / Sounds::Loudest, c.h, i == cursor_ ? Rgb{120, 88, 44} : Rgb{74, 58, 38});
+            screen.bar(c.x, c.y, c.w, c.h, style::Empty);
+            screen.bar(c.x - 1, c.y - 1, c.w + 2, c.h + 2, i == cursor_ ? style::Chosen : style::Rim.shaded(60));
+            continue;
+        }
         const char* name = c.what == What::Resume ? (page_ == Page::Ending ? "Keep playing" : "Resume") : c.what == What::Save ? "Save" : "Leave game";
         screen.text(Middle, c.y + 3, name, i == cursor_ ? style::Chosen : style::Dim, Align::Center);
         if (i != cursor_) continue;

@@ -22,6 +22,7 @@
 #include "camera.hpp"
 #include "card.hpp"
 #include "characters.hpp"
+#include "director.hpp"
 #include "directions.hpp"
 #include "effects.hpp"
 #include "game.hpp"
@@ -31,6 +32,7 @@
 #include "runtime.hpp"
 #include "scenery.hpp"
 #include "screen.hpp"
+#include "sounds.hpp"
 #include "style.hpp"
 #include "title.hpp"
 
@@ -414,9 +416,10 @@ uint32_t clock() { return static_cast<uint32_t>(VSync(-1)); }
 /// What the simulation tells the player.
 class Messages final : public bg::IMessageSender {
 public:
-    explicit Messages(psx::Hud& hud) : hud_(hud) {}
+    Messages(psx::Hud& hud, psx::Director& director) : hud_(hud), director_(director) {}
     void sendMessage(int, std::span<const uint8_t> message) override {
         if (message.size() < 3 || static_cast<ServerMessage>(message[0]) != ServerMessage::Feedback) return;
+        director_.feedback(static_cast<Feedback>(message[1]));
         switch (static_cast<Feedback>(message[1])) {
         case Feedback::BagFull: return hud_.say("No room for that", psx::style::Bad, clock());
         case Feedback::NoGold: return hud_.say("Not enough gold", psx::style::Bad, clock());
@@ -427,6 +430,7 @@ public:
 
 private:
     psx::Hud& hud_;
+    psx::Director& director_;
 };
 
 /// Average and worst over the last second.
@@ -472,21 +476,26 @@ public:
     /// Called where the game pauses anyway, as a card is slow. `asked`: say how it went.
     void save(psx::Hud& hud, bool asked) {
         const HeroState<S>& h = sim_.heroes()[Hero];
-        const uint32_t version = h.inv.version + h.prog.version;
+        const uint32_t version = versionNow();
         if (slot_ < 0) {
             if (asked) hud.say("Playing without saving", psx::style::Bad, clock());
             return;
         }
         if (!asked && version == saved_) return;
-        const auto result = psx::card::save(slot_, encodeSave(makeSave(sim_.data(), h.prog, h.inv, h.ranks)), h.prog.level);
+        const auto result = psx::card::save(slot_, encodeSave(makeSave(sim_.data(), h.prog, h.inv, h.ranks)), h.prog.level,
+                                            {static_cast<uint8_t>(psx::sounds.effects()), static_cast<uint8_t>(psx::sounds.music())});
         if (result == psx::card::Status::Ok) saved_ = version;
         if (result != psx::card::Status::Ok) hud.say(psx::card::text(result), psx::style::Bad, clock());
         else if (asked) hud.say("Saved", psx::style::Good, clock());
     }
     /// The character as it is now is on the card.
-    void sameAsSaved() { saved_ = sim_.heroes()[Hero].inv.version + sim_.heroes()[Hero].prog.version; }
+    void sameAsSaved() { saved_ = versionNow(); }
 
 private:
+    uint32_t versionNow() const {
+        const HeroState<S>& h = sim_.heroes()[Hero];
+        return (h.inv.version + h.prog.version) * 256 + static_cast<uint32_t>(psx::sounds.effects() * 16 + psx::sounds.music());
+    }
     const Simulation& sim_;
     int slot_;
     uint32_t saved_ = 0;
@@ -526,13 +535,16 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
     psx::Hud hud;
     HudState hudState(sim, look);
     psx::Menus menus(sim, look);
-    Messages messages(hud);
+    const auto directorOwner = std::make_unique<psx::Director>(sim);
+    psx::Director& director = *directorOwner;
+    Messages messages(hud, director);
     sim.bindMessages(messages);
     Keeper keeper(sim, choice.slot);
     if (!choice.save.empty()) keeper.sameAsSaved();
     uint32_t endingAt = 0;
     bool travelled = false;
     sim.onTickCompleted = [&](int, const GameEvents& events) {
+        director.ticked(events);
         travelled = travelled || !events.traveled.all().empty();
         for (const BossCredited& e : events.bosses.all()) hud.victory(data.characters()[static_cast<size_t>(e.boss)].displayName.c_str(), clock());
         for (const BossCredited& e : events.bosses.all())
@@ -597,6 +609,8 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
         }
 
         watch.start();
+        if (due > 0) director.update();
+        psx::sounds.update();
         screen.beginFrame();
         view.draw(screen, sim, due);
         const HeroState<S>& hero = sim.heroes()[Hero];
@@ -665,6 +679,9 @@ int main() {
     if (const bg::Error e = GameData::parse(texts, &data); e != bg::Error::None) psx::halt(bg::errorText(e));
     printf("[psx] data: %d ms, heap %u bytes, peak %u\n", (VSync(-1) - began) * 1000 / 60, static_cast<unsigned>(psx::heapUsed()),
            static_cast<unsigned>(psx::heapPeak()));
+    loading("Reading the sounds...");
+    psx::sounds.load(data);
+    psx::sounds.startMusic();
     psx::ItemLook look;
     look.load(data);
     while (true) {

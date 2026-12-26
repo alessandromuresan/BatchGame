@@ -23,7 +23,8 @@ struct Header {
     uint32_t sequence; // the copy with the higher one is newer
     uint32_t size, sum;
     int32_t level;
-    uint8_t unused[Frame - 20];
+    Settings settings;
+    uint8_t unused[Frame - 22];
 };
 static_assert(sizeof(Header) == Frame);
 constexpr char Magic[4] = {'A', 'S', 'U', '1'};
@@ -169,7 +170,7 @@ Status list(Entry (&entries)[Slots]) {
     return Status::Ok;
 }
 
-Status load(int slot, std::vector<uint8_t>* result) {
+Status load(int slot, std::vector<uint8_t>* result, Settings* settings) {
     if (const Status s = check(); s != Status::Ok) return s;
     File f(slot, Read);
     Header h[2];
@@ -179,12 +180,13 @@ Status load(int slot, std::vector<uint8_t>* result) {
     for (const int copy : {newer, 1 - newer})
         if (readCopy(f, copy, h[copy])) {
             result->assign(buffer, buffer + h[copy].size);
+            *settings = h[copy].settings;
             return Status::Ok;
         }
     return Status::Failed;
 }
 
-Status save(int slot, std::span<const uint8_t> bytes, int level) {
+Status save(int slot, std::span<const uint8_t> bytes, int level, Settings settings) {
     if (bytes.empty() || bytes.size() > MaxSize) return Status::Failed;
     if (const Status s = check(); s != Status::Ok) return s;
     Header h[2] = {};
@@ -208,6 +210,7 @@ Status save(int slot, std::span<const uint8_t> bytes, int level) {
     now.sequence = std::max(ok[0] ? h[0].sequence : 0, ok[1] ? h[1].sequence : 0) + 1;
     now.size = static_cast<uint32_t>(bytes.size());
     now.level = level;
+    now.settings = settings;
     now.sum = checksum(bytes.data(), bytes.size(), now);
     memset(buffer, 0, frames(bytes.size()));
     memcpy(buffer, bytes.data(), bytes.size());

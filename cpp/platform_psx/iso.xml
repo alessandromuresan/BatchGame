@@ -13,7 +13,9 @@
 		<directory_tree>
 			<file name="SYSTEM.CNF"		type="data" source="${PROJECT_SOURCE_DIR}/system.cnf" />
 			<file name="ANDESITE.EXE"	type="data" source="andesite.exe" />
+			<file name="SOUNDS.BIN"		type="data" source="${PROJECT_SOURCE_DIR}/models/sounds.bin" />
 			<dummy sectors="1024"/>
 		</directory_tree>
 	</track>
+	<track type="audio" source="${PROJECT_SOURCE_DIR}/../andesite/assets/audio/music/Music.wav" />
 </iso_project>

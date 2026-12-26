@@ -23,8 +23,12 @@ void start();
 /// Is there a card that can be used?
 Status check();
 Status list(Entry (&entries)[Slots]);
-Status load(int slot, std::vector<uint8_t>* result);
-Status save(int slot, std::span<const uint8_t> bytes, int level);
+/// Kept with a character: the volumes.
+struct Settings {
+    uint8_t effects = 0, music = 0;
+};
+Status load(int slot, std::vector<uint8_t>* result, Settings* settings);
+Status save(int slot, std::span<const uint8_t> bytes, int level, Settings settings);
 Status erase(int slot);
 
 } // namespace psx::card

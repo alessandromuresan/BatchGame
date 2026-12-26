@@ -173,6 +173,9 @@ three seconds in every region, and logs the timings to the debug console.
 - **Saving.** `src/card.cpp` keeps three characters on the memory card in slot 1, in the PC's save format.
   Each has two copies with checksums and a save replaces the older, so a card pulled out while it is
   written loses one save at most. The game saves on travelling, on leaving and from the menu.
+- **Sound.** All effects lie in the sound chip's memory from the start (`tools/psx_sounds.py` makes
+  `models/sounds.bin`; run it after changing one), and `src/director.cpp` plays them by the PC's rules.
+  The song is an audio track of the disc.
 - The disc runs at 60 frames a second, or at a steady 30 (two ticks each) when a frame needs longer.
 - The tuning JSON is embedded in the executable; `GameData::parse` reads it without a file system.
 

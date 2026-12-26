@@ -6,8 +6,10 @@
 
 #include "bg/font.hpp"
 #include "font_format.hpp"
+#include "bg/audio.hpp"
 #include "model_format.hpp"
 #include "scenery_format.hpp"
+#include "sound_format.hpp"
 #include <doctest/doctest.h>
 
 #include <cmath>
@@ -284,4 +286,66 @@ TEST_CASE("the PlayStation's font has the PC's letters") {
     }
     CHECK(different == 0);
     for (char symbol : {psx::font::Cross, psx::font::Square, psx::font::Circle, psx::font::Triangle}) CHECK(static_cast<int>(file.advance[psx::font::index(symbol)]) == 8);
+}
+
+TEST_CASE("the PlayStation's sounds are the PC's") {
+    namespace sound = psx::sound;
+    std::ifstream in(std::string(ANDESITE_PSX_MODELS_DIR) + "/sounds.bin", std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(bytes.size() > sizeof(sound::Header));
+    sound::Header header;
+    std::memcpy(&header, bytes.data(), sizeof header);
+    REQUIRE(std::string(header.magic, 4) == "ASND");
+    REQUIRE(sound::samplesOffset(header) + header.bytes <= bytes.size());
+    CHECK(sound::FirstAddress + header.bytes <= sound::MemoryBytes);
+    CHECK(sound::samplesOffset(header) <= 4 * sound::Sector); // what the disc reads at first
+
+    const std::string sfx = std::string(ANDESITE_PSX_MODELS_DIR) + "/../../andesite/assets/audio/sfx/";
+    int clips = 0;
+    for (int i = 0; i < header.events; i++) {
+        sound::Event event;
+        std::memcpy(&event, bytes.data() + sizeof header + static_cast<size_t>(i) * sizeof event, sizeof event);
+        CAPTURE(event.name);
+        CHECK(event.count > 0);
+        CHECK(event.first == clips);
+        clips += event.count;
+
+        // The chip's arithmetic on the first variant, against the recording.
+        sound::Clip clip;
+        std::memcpy(&clip, bytes.data() + sizeof header + header.events * sizeof event + event.first * sizeof clip, sizeof clip);
+        REQUIRE(clip.address * 8u >= sound::FirstAddress);
+        REQUIRE(clip.address * 8u + clip.blocks * 16u <= sound::FirstAddress + header.bytes);
+        const auto* block = reinterpret_cast<const uint8_t*>(bytes.data()) + sound::samplesOffset(header) + clip.address * 8u - sound::FirstAddress;
+        std::vector<double> ours;
+        int p1 = 0, p2 = 0;
+        static constexpr int A[5] = {0, 60, 115, 98, 122}, B[5] = {0, 0, -52, -55, -60};
+        for (int b = 0; b < clip.blocks; b++, block += 16) {
+            const int shift = block[0] & 15, filter = block[0] >> 4;
+            REQUIRE(shift <= 12);
+            REQUIRE(filter < 5);
+            CHECK((block[1] & 1) == (b + 1 == clip.blocks ? 1 : 0)); // stops at its end, not before
+            for (int k = 0; k < 28; k++) {
+                const int code = block[2 + k / 2] >> (k % 2 * 4) & 15;
+                const int v = std::clamp(((code ^ 8) - 8) * (1 << (12 - shift)) + ((p1 * A[filter] + p2 * B[filter] + 32) >> 6), -32768, 32767);
+                p2 = p1;
+                p1 = v;
+                ours.push_back(v / 32768.0);
+            }
+        }
+        std::string file = event.name;
+        std::replace(file.begin(), file.end(), '.', '_');
+        bg::audio::Clip pc;
+        REQUIRE(bg::audio::loadWavFile(sfx + file + ".wav", &pc) == bg::Error::None);
+        const auto channels = static_cast<size_t>(pc.channels), thin = static_cast<size_t>(4096 / clip.pitch);
+        double both = 0, own = 0, theirs = 0;
+        for (size_t k = 1; k < ours.size() && (k * thin + 2) * channels <= pc.samples.size(); k++) {
+            double x = 0; // the mean of what became this sample
+            for (size_t j = (k * thin - 1) * channels; j < (k * thin + 2) * channels; j++) x += static_cast<double>(pc.samples[j]) / (3.0 * static_cast<double>(channels));
+            both += x * ours[k];
+            own += ours[k] * ours[k];
+            theirs += x * x;
+        }
+        CHECK(both / std::sqrt(own * theirs) > 0.85);
+    }
+    CHECK(clips == header.clips);
 }
