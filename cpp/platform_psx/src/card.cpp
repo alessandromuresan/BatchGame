@@ -23,7 +23,7 @@ struct Header {
     uint32_t sequence; // the copy with the higher one is newer
     uint32_t size, sum;
     int32_t level;
-    Settings settings;
+    Settings settings; // each + 1; 0 = saved before there were any
     uint8_t unused[Frame - 22];
 };
 static_assert(sizeof(Header) == Frame);
@@ -180,7 +180,8 @@ Status load(int slot, std::vector<uint8_t>* result, Settings* settings) {
     for (const int copy : {newer, 1 - newer})
         if (readCopy(f, copy, h[copy])) {
             result->assign(buffer, buffer + h[copy].size);
-            *settings = h[copy].settings;
+            if (h[copy].settings.effects > 0) settings->effects = static_cast<uint8_t>(h[copy].settings.effects - 1);
+            if (h[copy].settings.music > 0) settings->music = static_cast<uint8_t>(h[copy].settings.music - 1);
             return Status::Ok;
         }
     return Status::Failed;
@@ -210,7 +211,7 @@ Status save(int slot, std::span<const uint8_t> bytes, int level, Settings settin
     now.sequence = std::max(ok[0] ? h[0].sequence : 0, ok[1] ? h[1].sequence : 0) + 1;
     now.size = static_cast<uint32_t>(bytes.size());
     now.level = level;
-    now.settings = settings;
+    now.settings = {static_cast<uint8_t>(settings.effects + 1), static_cast<uint8_t>(settings.music + 1)};
     now.sum = checksum(bytes.data(), bytes.size(), now);
     memset(buffer, 0, frames(bytes.size()));
     memcpy(buffer, bytes.data(), bytes.size());

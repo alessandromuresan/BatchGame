@@ -1,5 +1,7 @@
 #include "bg/grid.hpp"
 
+#include "bg/error.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -36,15 +38,27 @@ constexpr std::array<GridPoint, 8> Directions{{{1, 0}, {-1, 0}, {0, 1}, {0, -1},
 
 } // namespace
 
+void PathScratch::begin(size_t cells) {
+    if (words_.size() < cells) {
+        words_.assign(cells, 0);
+        search_ = 0;
+    }
+    if (++search_ == 256) {
+        std::fill(words_.begin(), words_.end(), 0u);
+        search_ = 1;
+    }
+}
+
 std::optional<std::vector<GridPoint>> findPath(const OccupancyGrid& grid, const PathRequest& request) {
     if (!grid.walkable(request.from)) return std::nullopt;
     const GridPoint goal = request.to;
     const size_t cells = static_cast<size_t>(grid.width()) * static_cast<size_t>(grid.height());
 
-    constexpr int Unvisited = -1;
-    std::vector<int> cost(cells, Unvisited);
-    std::vector<uint32_t> parent(cells, 0);
-    std::vector<uint8_t> closed(cells, 0);
+    // The longest possible path must fit into the scratch's 20 bits.
+    BG_ASSERT(cells * Diagonal <= 0xFFFFF || request.maxExpanded <= 0xFFFFF / Diagonal, "grid too large for a path search");
+    PathScratch own;
+    PathScratch& scratch = request.scratch != nullptr ? *request.scratch : own;
+    scratch.begin(cells);
     std::priority_queue<Open, std::vector<Open>, Worse> open;
     uint32_t order = 0;
 
@@ -53,8 +67,7 @@ std::optional<std::vector<GridPoint>> findPath(const OccupancyGrid& grid, const 
     };
 
     const auto start = static_cast<uint32_t>(grid.index(request.from));
-    cost[start] = 0;
-    parent[start] = start;
+    scratch.visit(start, 0, 0);
     open.push({octile(request.from, goal), octile(request.from, goal), order++, start});
 
     uint32_t best = start; // closest to the goal so far, for partial paths
@@ -65,8 +78,8 @@ std::optional<std::vector<GridPoint>> findPath(const OccupancyGrid& grid, const 
     while (!open.empty() && expanded < request.maxExpanded) {
         const Open current = open.top();
         open.pop();
-        if (closed[current.cell] != 0) continue;
-        closed[current.cell] = 1;
+        if (scratch.closed(current.cell)) continue;
+        scratch.close(current.cell);
         expanded++;
 
         const GridPoint p = pointOf(current.cell);
@@ -80,17 +93,18 @@ std::optional<std::vector<GridPoint>> findPath(const OccupancyGrid& grid, const 
             break;
         }
 
-        for (const GridPoint d : Directions) {
+        const int here = scratch.cost(current.cell);
+        for (size_t way = 0; way < Directions.size(); way++) {
+            const GridPoint d = Directions[way];
             const GridPoint n{p.x + d.x, p.y + d.y};
             if (!grid.walkable(n)) continue;
             const bool diagonal = d.x != 0 && d.y != 0;
             if (diagonal && (!grid.walkable({p.x + d.x, p.y}) || !grid.walkable({p.x, p.y + d.y}))) continue; // no corner cutting
             const auto cell = static_cast<uint32_t>(grid.index(n));
-            if (closed[cell] != 0) continue;
-            const int g = cost[current.cell] + (diagonal ? Diagonal : Straight);
-            if (cost[cell] != Unvisited && cost[cell] <= g) continue;
-            cost[cell] = g;
-            parent[cell] = current.cell;
+            if (scratch.closed(cell)) continue;
+            const int g = here + (diagonal ? Diagonal : Straight);
+            if (scratch.visited(cell) && scratch.cost(cell) <= g) continue;
+            scratch.visit(cell, g, static_cast<int>(way));
             const int h = octile(n, goal);
             open.push({g + h, h, order++, cell});
         }
@@ -99,9 +113,11 @@ std::optional<std::vector<GridPoint>> findPath(const OccupancyGrid& grid, const 
     if (!reached && !request.allowPartial) return std::nullopt;
 
     std::vector<GridPoint> path;
-    for (uint32_t cell = best;; cell = parent[cell]) {
-        path.push_back(pointOf(cell));
-        if (cell == start) break;
+    for (GridPoint p = pointOf(best);;) {
+        path.push_back(p);
+        if (p == request.from) break;
+        const GridPoint d = Directions[static_cast<size_t>(scratch.direction(grid.index(p)))];
+        p = {p.x - d.x, p.y - d.y};
     }
     std::reverse(path.begin(), path.end());
     return path;

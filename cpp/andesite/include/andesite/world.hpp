@@ -142,7 +142,7 @@ public:
 
     /// Waypoints (region-local) from `from` to `to`, smoothed: the first is the first corner to
     /// head for, the last is `to` (or the reachable point nearest to it). Empty when no path.
-    std::vector<Point> findPath(int regionIndex, Point from, Point to, int maxExpanded = 40000) const;
+    std::vector<Point> findPath(int regionIndex, Point from, Point to, int maxExpanded = 40000, bg::PathScratch* scratch = nullptr) const;
 
     /// Where the portal home opens after a boss dies at `feet` (inside its boss room, toward the
     /// way in), else beside it.

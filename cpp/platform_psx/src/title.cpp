@@ -67,7 +67,7 @@ Choice chooseCharacter(Screen& screen, Pad& pad, const char* hero) {
         } else if (cross) {
             Choice choice;
             choice.slot = usable ? cursor : -1;
-            card::Settings settings;
+            card::Settings settings{static_cast<uint8_t>(sounds.effects()), static_cast<uint8_t>(sounds.music())};
             const card::Status s = chosen.used ? card::load(cursor, &choice.save, &settings) : card::Status::Ok;
             if (s == card::Status::Ok) {
                 if (chosen.used) sounds.setVolumes(settings.effects, settings.music);

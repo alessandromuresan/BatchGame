@@ -42,6 +42,25 @@ private:
     std::vector<uint8_t> walkable_;
 };
 
+/// Working memory of findPath, one word per cell. Kept between calls it need not be cleared each time,
+/// which on a slow machine takes longer than the search. Not for two threads at once.
+class PathScratch {
+public:
+    /// Every cell unvisited.
+    void begin(size_t cells);
+    // cost: 20 bits, direction it was reached by: 3, closed: 1, the search it belongs to: 8
+    bool visited(size_t cell) const { return (words_[cell] >> 24) == search_; }
+    int cost(size_t cell) const { return static_cast<int>(words_[cell] & 0xFFFFF); }
+    int direction(size_t cell) const { return static_cast<int>(words_[cell] >> 20 & 7); }
+    bool closed(size_t cell) const { return visited(cell) && (words_[cell] >> 23 & 1) != 0; }
+    void visit(size_t cell, int cost, int direction) { words_[cell] = static_cast<uint32_t>(cost) | static_cast<uint32_t>(direction) << 20 | search_ << 24; }
+    void close(size_t cell) { words_[cell] |= 1u << 23; }
+
+private:
+    std::vector<uint32_t> words_;
+    uint32_t search_ = 0;
+};
+
 struct PathRequest {
     GridPoint from;
     GridPoint to;
@@ -50,6 +69,8 @@ struct PathRequest {
     /// If the goal cannot be reached, return a path to the reachable cell closest to it
     /// (how click-to-move behaves when you click on a wall), instead of nothing.
     bool allowPartial = true;
+    /// Optional: see PathScratch. The path is the same with or without.
+    PathScratch* scratch = nullptr;
 };
 
 /// A* with 8-way moves (orthogonal cost 10, diagonal 14, no cutting corners), octile

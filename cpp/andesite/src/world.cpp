@@ -299,7 +299,7 @@ Point World::heroStart(int slot) const {
     return hubLocal(off.x, off.y);
 }
 
-std::vector<Point> World::findPath(int regionIndex, Point from, Point to, int maxExpanded) const {
+std::vector<Point> World::findPath(int regionIndex, Point from, Point to, int maxExpanded, bg::PathScratch* scratch) const {
     std::vector<Point> waypoints;
     if (regionIndex < 0 || regionIndex >= regionCount()) return waypoints;
     const Region& r = region(regionIndex);
@@ -314,6 +314,7 @@ std::vector<Point> World::findPath(int regionIndex, Point from, Point to, int ma
     request.from = *start;
     request.to = goalCell;
     request.maxExpanded = maxExpanded;
+    request.scratch = scratch;
     const auto path = bg::findPath(r.nav, request);
     if (!path || path->empty()) return waypoints;
     const std::vector<bg::GridPoint> smooth = bg::smoothPath(r.nav, *path);

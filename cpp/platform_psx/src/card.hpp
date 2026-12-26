@@ -27,6 +27,7 @@ Status list(Entry (&entries)[Slots]);
 struct Settings {
     uint8_t effects = 0, music = 0;
 };
+/// `settings` stays as it is if there are none.
 Status load(int slot, std::vector<uint8_t>* result, Settings* settings);
 Status save(int slot, std::span<const uint8_t> bytes, int level, Settings settings);
 Status erase(int slot);

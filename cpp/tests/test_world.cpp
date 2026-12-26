@@ -97,6 +97,33 @@ TEST_CASE("a* finds the shortest path, around walls, without cutting corners") {
     CHECK(*bg::findPath(grid, {{2, 4}, {7, 4}}) == *path);
 }
 
+TEST_CASE("a* finds the same path in memory used before") {
+    using namespace bg;
+    uint32_t dice = 12345;
+    auto roll = [&dice](int below) {
+        dice = dice * 1664525u + 1013904223u;
+        return static_cast<int>((dice >> 16) % static_cast<uint32_t>(below));
+    };
+    PathScratch scratch;
+    int found = 0;
+    for (int i = 0; i < 700; i++) { // more than the 255 searches between clearings
+        const int width = 5 + roll(40), height = 5 + roll(40);
+        OccupancyGrid grid(width, height);
+        for (int k = width * height * roll(45) / 100; k > 0; k--) grid.set({roll(width), roll(height)}, false);
+        PathRequest request;
+        request.from = {roll(width), roll(height)};
+        request.to = {roll(width), roll(height)};
+        request.maxExpanded = 1 + roll(600);
+        request.allowPartial = roll(2) == 0;
+        const auto fresh = findPath(grid, request);
+        request.scratch = &scratch;
+        const auto reused = findPath(grid, request);
+        REQUIRE(fresh == reused);
+        found += fresh.has_value() ? 1 : 0;
+    }
+    CHECK(found > 200);
+}
+
 TEST_CASE("a* never squeezes diagonally between two blocked cells") {
     const auto grid = gridFrom({
         "...",

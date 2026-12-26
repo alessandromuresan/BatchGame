@@ -1024,7 +1024,7 @@ private:
         if (r.segmentClear(from, goal, std::min(e.radius, World::NavRadius))) {
             e.path = {goal};
         } else {
-            e.path = world_.findPath(e.region, from, goal, CombatTuning::EnemyPathBudget);
+            e.path = world_.findPath(e.region, from, goal, CombatTuning::EnemyPathBudget, &pathScratch_);
             if (e.path.empty()) e.path = {goal};
         }
         e.pathIndex = 0;
@@ -1740,6 +1740,7 @@ private:
     const GameData& data_;
     RegionLoading loading_;
     World world_;
+    bg::PathScratch pathScratch_;
     std::vector<RegionMemory<S>> memory_; // [region]; empty while it is loaded
     Random rng_;
     Random lootRng_{0x10075EEDULL};
