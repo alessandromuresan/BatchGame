@@ -476,6 +476,40 @@ TEST_CASE("session: the client brings its character and trades over the network"
     CHECK(heard);
 }
 
+TEST_CASE("saves: potions in the bag come back as potions") {
+    const GameData& data = atest::gameData();
+    GameSimulation<bg::Fixed12> sim{data, 99};
+    sim.onPlayerJoined(0);
+    Inventory inv = sim.heroState(0).inv;
+    Random rng(3);
+    const int potions = static_cast<int>(data.items().potions.size());
+    inv.bag.push_back(items::roll(data, 2, rng, sim.uids()));
+    for (int i = 0; i < potions; i++) inv.bag.push_back(items::makePotion(data, i, sim.uids()));
+    inv.bag.push_back(items::roll(data, 2, rng, sim.uids()));
+    CharacterSave save = makeSave(data, sim.heroState(0).prog, inv, sim.heroState(0).ranks);
+    REQUIRE(save.bag.size() == inv.bag.size());
+
+    auto restored = [&](const CharacterSave& from) {
+        GameSimulation<bg::Fixed12> other{data, 5};
+        other.onPlayerJoined(0);
+        std::vector<uint8_t> message{static_cast<uint8_t>(ClientMessage::Restore)};
+        const auto bytes = encodeSave(from);
+        message.insert(message.end(), bytes.begin(), bytes.end());
+        other.onMessage(0, message);
+        return other.heroState(0).inv;
+    };
+    const Inventory back = restored(save);
+    REQUIRE(back.bag.size() == inv.bag.size());
+    for (size_t i = 0; i < inv.bag.size(); i++) CHECK(back.bag[i].sameRoll(inv.bag[i]));
+
+    // Unknown things are still left out, and nobody wears a potion.
+    save.bag[1].base = "NoSuchThing";
+    save.equipped[0] = save.bag[2];
+    const Inventory edited = restored(save);
+    CHECK(edited.bag.size() == inv.bag.size() - 1);
+    CHECK_FALSE(edited.equipped[0].valid());
+}
+
 TEST_CASE("items: pickups fill empty slots, overflow potions into the bag, and gold comes by walking over it") {
     Town<bg::Fixed12> t;
     const GameData& data = atest::gameData();

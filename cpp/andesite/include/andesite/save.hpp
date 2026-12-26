@@ -158,12 +158,14 @@ inline SavedItem toSaved(const GameData& data, const Item& item) {
     return s;
 }
 
-/// A saved gear item back as an item (new uid), or an invalid item for unknown bases. Stat
+/// A saved item, gear or potion, back as an item (new uid), or an invalid item for unknown ones. Stat
 /// lines are kept as saved but clamped to sane values (saves are local files players can edit;
 /// the original trusted them the same way, keeping hand-edited stats).
 inline Item fromSaved(const GameData& data, const SavedItem& s, items::UidSource& uids) {
     Item item;
     const int base = items::findBase(data, s.base);
+    if (base < 0)
+        if (const int potion = items::findPotion(data, s.base); potion >= 0) return items::makePotion(data, potion, uids);
     if (base < 0 || s.rarity >= ItemRarity::Count) return item;
     item.uid = uids.next();
     item.kind = ItemKind::Gear;
