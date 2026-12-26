@@ -138,9 +138,9 @@ cmake -S cpp/platform_psx -B cpp/build-psx -G Ninja -DCMAKE_BUILD_TYPE=Release -
 cmake --build cpp/build-psx
 ```
 
-D-pad: walk. Cross: attack the nearest enemy. Square, Circle, Triangle: skills. Select: next region.
-R1: pick up, talk. L1 and one of the four: drink from the belt. Start: items and character.
-L2: timings and memory on the screen.
+D-pad: walk. Cross: attack the nearest enemy. Square, Circle, Triangle: skills.
+R1: pick up, talk. L1 and one of the four: drink from the belt. Start: items, character, saving and leaving.
+For testing, L2: timings and memory on the screen; L2 held and Select: the next region.
 Until a button is pressed the hero cannot die. `-DANDESITE_TOUR=ON` makes a disc that plays by itself,
 three seconds in every region, and logs the timings to the debug console.
 
@@ -170,6 +170,9 @@ three seconds in every region, and logs the timings to the debug console.
 - **Menus.** `src/menus.cpp` has the inventory, the character and the shop, with a cursor in place of the
   pointer. The game stands still while one is open; what they ask for goes to the simulation as the same
   requests (`ClientRequest`) the PC sends.
+- **Saving.** `src/card.cpp` keeps three characters on the memory card in slot 1, in the PC's save format.
+  Each has two copies with checksums and a save replaces the older, so a card pulled out while it is
+  written loses one save at most. The game saves on travelling, on leaving and from the menu.
 - The disc runs at 60 frames a second, or at a steady 30 (two ticks each) when a frame needs longer.
 - The tuning JSON is embedded in the executable; `GameData::parse` reads it without a file system.
 

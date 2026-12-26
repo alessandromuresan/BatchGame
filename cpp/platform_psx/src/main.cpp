@@ -1,15 +1,16 @@
-// Andesite Sun on the PlayStation 1: the test disc. The real simulation, called directly, with
-// one region in memory; low-poly characters and scenery. L2 shows how long a tick takes and how
-// much memory is used.
+// Andesite Sun on the PlayStation 1. The real simulation, called directly, with one region in
+// memory; low-poly characters and scenery.
 //
 //   d-pad                          walk
 //   Cross                          primary attack (the nearest enemy)
 //   Square, Circle, Triangle       skills
 //   L1 and one of the four         drink from the belt
 //   R1                             pick up, talk
-//   Start                          items and character
-//   Select                         travel to the next region
+//   Start                          items, character, saving and leaving
+//
+// For testing:
 //   L2                             timings and memory, on and off
+//   L2 held, Select                travel to the next region
 #include <psxapi.h>
 #include <psxgpu.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include <vector>
 
 #include "camera.hpp"
+#include "card.hpp"
 #include "characters.hpp"
 #include "directions.hpp"
 #include "effects.hpp"
@@ -30,6 +32,7 @@
 #include "scenery.hpp"
 #include "screen.hpp"
 #include "style.hpp"
+#include "title.hpp"
 
 #define TUNING(name) extern "C" const char name##_begin[], name##_end[];
 TUNING(data_characters)
@@ -63,7 +66,7 @@ constexpr bool Tour = true; // plays by itself, three seconds in every region, a
 #else
 constexpr bool Tour = false;
 #endif
-constexpr uint32_t WorldSeed = 1337;
+constexpr uint32_t TourSeed = 1337;
 constexpr int FaceButtons[] = {PAD_CROSS, PAD_SQUARE, PAD_CIRCLE, PAD_TRIANGLE};
 constexpr int BeltButton = PAD_L1, UseButton = PAD_R1;
 
@@ -252,6 +255,7 @@ public:
                 k = -1; // it may lie on another one now
                 tries++;
             }
+            if (l.at.y < 36) continue; // the enemy's life is there
             const int x = l.at.x - l.width / 2;
             screen.text(l.at.x, l.at.y + 2, text, l.color, psx::Screen::Align::Center);
             if (l.person) continue;
@@ -460,49 +464,63 @@ void loading(const char* what) {
     }
 }
 
-} // namespace
+/// Writes the character to the memory card when there is something new.
+class Keeper {
+public:
+    Keeper(const Simulation& sim, int slot) : sim_(sim), slot_(slot) {}
 
-int main() {
-    screen.open();
-    screen.loadTextures(data_textures_begin);
-    screen.loadFont(data_font_begin);
-    psx::Stopwatch::setup();
-    pad.open();
-    directions.build();
-
-    loading("Reading data...");
-    psx::Stopwatch watch;
-    auto text = [](const char* begin, const char* end) { return std::string_view(begin, static_cast<size_t>(end - begin)); };
-    const GameData::Texts texts{{text(data_characters_begin, data_characters_end), text(data_abilities_begin, data_abilities_end),
-                                 text(data_levels_begin, data_levels_end), text(data_items_begin, data_items_end),
-                                 text(data_progression_begin, data_progression_end), text(data_npcs_begin, data_npcs_end),
-                                 text(data_demo_begin, data_demo_end), text(data_sounds_begin, data_sounds_end)}};
-    static GameData data;
-    int began = VSync(-1);
-    if (const bg::Error e = GameData::parse(texts, &data); e != bg::Error::None) psx::halt(bg::errorText(e));
-    printf("[psx] data: %d ms, heap %u bytes, peak %u\n", (VSync(-1) - began) * 1000 / 60, static_cast<unsigned>(psx::heapUsed()),
-           static_cast<unsigned>(psx::heapPeak()));
-
-    loading("Building the world...");
-    began = VSync(-1);
-    Simulation& sim = *new Simulation(data, WorldSeed, RegionLoading::OnDemand);
-    int start = 0;
-    for (const Region& r : sim.world().regions())
-        if (r.kind == RegionKind::Dungeon) {
-            start = r.index;
-            break;
+    /// Called where the game pauses anyway, as a card is slow. `asked`: say how it went.
+    void save(psx::Hud& hud, bool asked) {
+        const HeroState<S>& h = sim_.heroes()[Hero];
+        const uint32_t version = h.inv.version + h.prog.version;
+        if (slot_ < 0) {
+            if (asked) hud.say("Playing without saving", psx::style::Bad, clock());
+            return;
         }
-    sim.setStartRegion(start);
-    sim.setStartSpawns(std::vector<std::string>{"Husk", "Husk", "Caster", "Ghoul", "Slinger"});
+        if (!asked && version == saved_) return;
+        const auto result = psx::card::save(slot_, encodeSave(makeSave(sim_.data(), h.prog, h.inv, h.ranks)), h.prog.level);
+        if (result == psx::card::Status::Ok) saved_ = version;
+        if (result != psx::card::Status::Ok) hud.say(psx::card::text(result), psx::style::Bad, clock());
+        else if (asked) hud.say("Saved", psx::style::Good, clock());
+    }
+    /// The character as it is now is on the card.
+    void sameAsSaved() { saved_ = sim_.heroes()[Hero].inv.version + sim_.heroes()[Hero].prog.version; }
+
+private:
+    const Simulation& sim_;
+    int slot_;
+    uint32_t saved_ = 0;
+};
+
+/// One game, until the player leaves it.
+void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& choice) {
+    psx::Stopwatch watch;
+    const uint32_t seed = Tour ? TourSeed : clock() * 2654435761u; // when the button was pressed: as good as chance
+    loading("Building the world...");
+    int began = VSync(-1);
+    const auto owner = std::make_unique<Simulation>(data, seed, RegionLoading::OnDemand);
+    Simulation& sim = *owner;
+    if (Tour) {
+        int start = 0;
+        for (const Region& r : sim.world().regions())
+            if (r.kind == RegionKind::Dungeon) {
+                start = r.index;
+                break;
+            }
+        sim.setStartRegion(start);
+        sim.setStartSpawns(std::vector<std::string>{"Husk", "Husk", "Caster", "Ghoul", "Slinger"});
+    }
     sim.onPlayerJoined(Hero);
-    // Nobody at the pad (a demonstration, a measurement): do not die.
-    sim.setGodMode(Hero, true);
+    if (Tour) sim.setGodMode(Hero, true); // nobody at the pad: do not die
+    if (!choice.save.empty()) {
+        std::vector<uint8_t> message{static_cast<uint8_t>(ClientMessage::Restore)};
+        message.insert(message.end(), choice.save.begin(), choice.save.end());
+        sim.onMessage(Hero, message);
+    }
     printf("[psx] world: %d ms, heap %u bytes, peak %u\n", (VSync(-1) - began) * 1000 / 60, static_cast<unsigned>(psx::heapUsed()),
            static_cast<unsigned>(psx::heapPeak()));
 
     View view;
-    psx::ItemLook look;
-    look.load(data);
     view.load(data, look);
     Controls controls;
     psx::Hud hud;
@@ -510,8 +528,15 @@ int main() {
     psx::Menus menus(sim, look);
     Messages messages(hud);
     sim.bindMessages(messages);
-    sim.onTickCompleted = [&hud, &data = data](int, const GameEvents& events) {
+    Keeper keeper(sim, choice.slot);
+    if (!choice.save.empty()) keeper.sameAsSaved();
+    uint32_t endingAt = 0;
+    bool travelled = false;
+    sim.onTickCompleted = [&](int, const GameEvents& events) {
+        travelled = travelled || !events.traveled.all().empty();
         for (const BossCredited& e : events.bosses.all()) hud.victory(data.characters()[static_cast<size_t>(e.boss)].displayName.c_str(), clock());
+        for (const BossCredited& e : events.bosses.all())
+            if (e.complete) endingAt = clock() + 7 * 60; // after the victory
     };
     bool timings = false;
     Meter ticks, draws, gpu;
@@ -542,14 +567,26 @@ int main() {
             for (int i = 0; i < MaxHeroSlots; i++)
                 if (pad.pressed(FaceButtons[i])) sim.request(Hero, {ClientMessage::UsePotion, static_cast<uint8_t>(i), 0});
         }
+        if (endingAt != 0 && clock() >= endingAt && !menus.isOpen()) {
+            endingAt = 0;
+            menus.open(psx::Menus::Page::Ending);
+        }
+        if (const psx::Menus::Wish wish = menus.takeWish(); wish != psx::Menus::Wish::None) {
+            loading("Saving...");
+            keeper.save(hud, wish == psx::Menus::Wish::Save);
+            if (wish == psx::Menus::Wish::Leave) return;
+        } else if (travelled) {
+            travelled = false;
+            keeper.save(hud, false);
+        }
         const int due = menus.isOpen() ? 0 : halfRate > 0 ? 2 : 1; // the game waits while one reads
-        if (pad.everUsed()) sim.setGodMode(Hero, false);
         if (pad.pressed(PAD_L2)) timings = !timings;
-        if ((pad.pressed(PAD_SELECT) && !menus.isOpen()) || (Tour && tick >= tourUntil)) {
+        if ((pad.pressed(PAD_SELECT) && pad.held(PAD_L2) && !menus.isOpen()) || (Tour && tick >= tourUntil)) {
             tourUntil = tick + 180;
             const int next = (sim.heroes()[Hero].motion.region + 1) % sim.world().regionCount();
             loading("Travelling...");
             sim.teleport(Hero, next, sim.world().region(next).arrival);
+            travelled = false;
         }
         for (int i = 0; i < due; i++) {
             const bg::PlayerInput<HeroCommand> input[] = {{Hero, sim.sanitize(controls.build(pad, sim))}};
@@ -603,5 +640,35 @@ int main() {
                    here, ticks.average(), ticks.worst(), draws.average(), gpu.average(), gpu.worst(), framesPerSecond, ticks.count(), static_cast<unsigned>(psx::heapUsed()),
                    static_cast<unsigned>(psx::heapPeak()), primitives, screen.skipped());
         }
+    }
+}
+
+} // namespace
+
+int main() {
+    screen.open();
+    screen.loadTextures(data_textures_begin);
+    screen.loadFont(data_font_begin);
+    psx::Stopwatch::setup();
+    pad.open();
+    psx::card::start();
+    directions.build();
+
+    loading("Reading data...");
+    auto text = [](const char* begin, const char* end) { return std::string_view(begin, static_cast<size_t>(end - begin)); };
+    const GameData::Texts texts{{text(data_characters_begin, data_characters_end), text(data_abilities_begin, data_abilities_end),
+                                 text(data_levels_begin, data_levels_end), text(data_items_begin, data_items_end),
+                                 text(data_progression_begin, data_progression_end), text(data_npcs_begin, data_npcs_end),
+                                 text(data_demo_begin, data_demo_end), text(data_sounds_begin, data_sounds_end)}};
+    static GameData data;
+    int began = VSync(-1);
+    if (const bg::Error e = GameData::parse(texts, &data); e != bg::Error::None) psx::halt(bg::errorText(e));
+    printf("[psx] data: %d ms, heap %u bytes, peak %u\n", (VSync(-1) - began) * 1000 / 60, static_cast<unsigned>(psx::heapUsed()),
+           static_cast<unsigned>(psx::heapPeak()));
+    psx::ItemLook look;
+    look.load(data);
+    while (true) {
+        const std::string& hero = data.character("Hero").displayName;
+        play(data, look, Tour ? psx::Choice{} : psx::chooseCharacter(screen, pad, hero.c_str()));
     }
 }

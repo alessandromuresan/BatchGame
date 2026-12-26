@@ -40,12 +40,14 @@ void Menus::openShop(int npc) {
     open(Page::Buy);
 }
 
-void Menus::turn(int) {
+void Menus::turn(int by) {
     switch (page_) {
-    case Page::Inventory: return open(Page::Character);
-    case Page::Character: return open(Page::Inventory);
+    case Page::Inventory: return open(by > 0 ? Page::Character : Page::Game);
+    case Page::Character: return open(by > 0 ? Page::Game : Page::Inventory);
+    case Page::Game: return open(by > 0 ? Page::Inventory : Page::Character);
     case Page::Buy: return open(Page::Sell);
     case Page::Sell: return open(Page::Buy);
+    case Page::Ending:
     case Page::None: break;
     }
 }
@@ -78,6 +80,13 @@ void Menus::layOut() {
     case Page::Character:
         for (int i = 0; i < NumHeroStats; i++) add(Left, 68 + i * 12, 11, 10, What::Stat, i);
         for (int i = 0; i < MaxHeroSkills && i < static_cast<int>(sim_.data().progression().skills.size()); i++) add(Left, 144 + i * 22, 11, 10, What::Skill, i);
+        break;
+    case Page::Game:
+        for (int i = 0; i < 3; i++) add(Middle - 60, 80 + i * 18, 120, 14, static_cast<What>(static_cast<int>(What::Resume) + i), 0);
+        break;
+    case Page::Ending:
+        add(Middle - 60, 172, 120, 14, What::Resume, 0);
+        add(Middle - 60, 190, 120, 14, What::Leave, 0);
         break;
     case Page::None: break;
     }
@@ -118,8 +127,7 @@ const Item* Menus::itemAt(const Cell& cell) {
         forSale_.name = sim_.data().items().potions[n].displayName;
         item = &forSale_;
         break;
-    case What::Stat:
-    case What::Skill: break;
+    default: break;
     }
     return item != nullptr && item->valid() ? item : nullptr;
 }
@@ -130,6 +138,12 @@ void Menus::act(bool second) {
     const Cell& cell = cells_[cursor_];
     if (cell.what == What::Stat || cell.what == What::Skill) {
         if (!second) request(cell.what == What::Stat ? ClientMessage::SpendStat : ClientMessage::SpendSkill, cell.index, 0);
+        return;
+    }
+    if (cell.what == What::Resume || cell.what == What::Save || cell.what == What::Leave) {
+        if (second) return;
+        if (cell.what != What::Resume) wish_ = cell.what == What::Save ? Wish::Save : Wish::Leave;
+        if (cell.what != What::Save) close();
         return;
     }
     const Item* item = itemAt(cell);
@@ -164,13 +178,24 @@ void Menus::update(const Pad& pad) {
 void Menus::draw(Screen& screen) {
     if (!isOpen()) return;
     const bool shop = page_ == Page::Buy || page_ == Page::Sell;
-    const bool first = page_ == Page::Inventory || page_ == Page::Buy;
-    screen.text(Middle - 50, 15, shop ? "Buy" : "Inventory", first ? style::Title : style::Dim, Align::Center);
-    screen.text(Middle + 50, 15, shop ? "Sell" : "Character", first ? style::Dim : style::Title, Align::Center);
-    screen.text(Left, 15, "L1", style::Dim);
-    screen.text(Right, 15, "R1", style::Dim, Align::Right);
-    if (page_ == Page::Character) drawCharacter(screen);
-    else drawItems(screen);
+    if (page_ == Page::Ending) {
+        drawEnding(screen);
+    } else {
+        auto tab = [&](int x, const char* name, Page page) { screen.text(x, 15, name, page == page_ ? style::Title : style::Dim, Align::Center); };
+        if (shop) {
+            tab(Middle - 50, "Buy", Page::Buy);
+            tab(Middle + 50, "Sell", Page::Sell);
+        } else {
+            tab(Middle - 80, "Inventory", Page::Inventory);
+            tab(Middle, "Character", Page::Character);
+            tab(Middle + 80, "Game", Page::Game);
+        }
+        screen.text(Left, 15, "L1", style::Dim);
+        screen.text(Right, 15, "R1", style::Dim, Align::Right);
+        if (page_ == Page::Character) drawCharacter(screen);
+        else if (page_ == Page::Game) drawOptions(screen);
+        else drawItems(screen);
+    }
     screen.bar(10, 10, Screen::Width - 20, Screen::Height - 20, style::Panel);
     screen.bar(9, 9, Screen::Width - 18, Screen::Height - 18, style::Rim);
 }
@@ -271,6 +296,25 @@ void Menus::drawDetails(Screen& screen, const Item& item, int x, const char* hea
     }
     if (item.unique >= 0 && y < TotalsTop - 5 && heading == nullptr)
         wrapped(screen, x, y, Width, d.uniques[static_cast<size_t>(item.unique)].flavor.c_str(), style::Dim, (TotalsTop - y) / 10);
+}
+
+void Menus::drawOptions(Screen& screen) {
+    for (int i = 0; i < count_; i++) {
+        const Cell& c = cells_[i];
+        const char* name = c.what == What::Resume ? (page_ == Page::Ending ? "Keep playing" : "Resume") : c.what == What::Save ? "Save" : "Leave game";
+        screen.text(Middle, c.y + 3, name, i == cursor_ ? style::Chosen : style::Dim, Align::Center);
+        if (i != cursor_) continue;
+        screen.bar(c.x, c.y, c.w, c.h, {58, 44, 30});
+        screen.bar(c.x - 1, c.y - 1, c.w + 2, c.h + 2, style::Rim);
+    }
+}
+
+void Menus::drawEnding(Screen& screen) {
+    const EndingDef ending = sim_.data().activeEnding();
+    wrapped(screen, Left + 8, 90, Right - Left - 16, ending.message.c_str(), style::Text, 8);
+    const char* title = ending.title.empty() ? "Thank you for playing" : ending.title.c_str();
+    screen.text(Middle, 46, title, style::Gold, Align::Center, screen.textWidth(title) * 2 < Right - Left ? 2 : 1);
+    drawOptions(screen);
 }
 
 void Menus::drawCharacter(Screen& screen) {

@@ -13,20 +13,27 @@ namespace psx {
 
 class Menus {
 public:
-    enum class Page : uint8_t { None, Inventory, Character, Buy, Sell };
+    enum class Page : uint8_t { None, Inventory, Character, Game, Buy, Sell, Ending };
+    /// What only the caller can do.
+    enum class Wish : uint8_t { None, Save, Leave };
 
     Menus(Simulation& sim, const ItemLook& look) : sim_(sim), look_(look) {}
 
     void open(Page page);
     /// Greets the vendor and shows what they have.
     void openShop(int npc);
+    Wish takeWish() {
+        const Wish w = wish_;
+        wish_ = Wish::None;
+        return w;
+    }
     bool isOpen() const { return page_ != Page::None; }
     void update(const Pad& pad);
     void draw(Screen& screen);
 
 private:
     /// Something the cursor can be on.
-    enum class What : uint8_t { Worn, Bag, Stock, Potion, Stat, Skill };
+    enum class What : uint8_t { Worn, Bag, Stock, Potion, Stat, Skill, Resume, Save, Leave };
     struct Cell {
         int16_t x, y;
         uint8_t w, h;
@@ -53,10 +60,13 @@ private:
     void drawItems(Screen& screen);
     void drawDetails(Screen& screen, const andesite::Item& item, int x, const char* heading, int price);
     void drawCharacter(Screen& screen);
+    void drawOptions(Screen& screen);
+    void drawEnding(Screen& screen);
 
     Simulation& sim_;
     const ItemLook& look_;
     Page page_ = Page::None;
+    Wish wish_ = Wish::None;
     Cell cells_[MaxCells];
     int count_ = 0, cursor_ = 0;
     int npc_ = 0;
