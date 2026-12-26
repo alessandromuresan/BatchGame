@@ -191,7 +191,7 @@ TEST_CASE("audio: every shipped sound decodes, and each tuned event has a sound"
 
 TEST_CASE("audio: the director hears what the client sees") {
     atest::Session<bg::Fixed12> session(1);
-    REQUIRE(session.runUntil([&] { return session.client(0).game.hasPrediction() && session.client(0).game.latest() != nullptr; }, 3000));
+    REQUIRE(session.runUntil([&] { return session.client(0).game.hasHero() && session.client(0).game.latest() != nullptr; }, 3000));
     Mixer m;
     SoundBank bank(m, atest::gameData(), (std::filesystem::path(ANDESITE_ASSETS_DIR) / "audio").string());
     SoundDirector<bg::Fixed12> director(bank, session.client(0).game);

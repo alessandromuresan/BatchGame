@@ -32,7 +32,7 @@ TEST_CASE_TEMPLATE("session: clients build the server's world from the welcome",
         REQUIRE(c->game.world() != nullptr);
         CHECK(c->game.world()->hash() == session.sim().world().hash());
         CHECK(!c->game.dataMismatch());
-        CHECK(c->game.hasPrediction());
+        CHECK(c->game.hasHero());
     }
     CHECK(session.sim().heroes()[0].motion.connected);
     CHECK(session.sim().heroes()[1].motion.connected);

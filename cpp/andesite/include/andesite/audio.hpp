@@ -22,7 +22,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "andesite/client_game.hpp"
+#include "andesite/game_state.hpp"
 #include "bg/audio.hpp"
 
 namespace andesite {
@@ -148,7 +148,7 @@ private:
 template <bg::SimScalar S>
 class SoundDirector {
 public:
-    SoundDirector(SoundBank& bank, const ClientGame<S>& game) : bank_(bank), game_(game) {}
+    SoundDirector(SoundBank& bank, const GameState<S>& game) : bank_(bank), game_(game) {}
 
     /// Effects volume and music volume (0..1).
     void setVolumes(float effects, float music) {
@@ -164,7 +164,7 @@ public:
         const Snapshot* s = game_.latest();
         const World* world = game_.world();
         const int me = game_.localPlayerId();
-        if (s == nullptr || world == nullptr || me < 0 || me >= Config::MaxPlayers || !game_.hasPrediction()) {
+        if (s == nullptr || world == nullptr || me < 0 || me >= Config::MaxPlayers || !game_.hasHero()) {
             updateMusic(nullptr, nullptr);
             return;
         }
@@ -401,7 +401,7 @@ private:
     };
 
     SoundBank& bank_;
-    const ClientGame<S>& game_;
+    const GameState<S>& game_;
     float effects_ = 1.0f, music_ = 0.8f;
     float listenerX_ = 0, listenerY_ = 0;
     int region_ = -1;

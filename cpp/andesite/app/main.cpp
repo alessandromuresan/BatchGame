@@ -21,6 +21,7 @@
 #include "andesite/bot.hpp"
 #include "andesite/client_game.hpp"
 #include "andesite/controller.hpp"
+#include "andesite/local_game.hpp"
 #include "andesite/menu.hpp"
 #include "andesite/save.hpp"
 #include "andesite/settings.hpp"
@@ -45,11 +46,13 @@ constexpr int WindowHeight = 800;
 
 constexpr const char* Usage = R"(usage:
   andesite                the game: main menu, Start hosts on --port, Join connects
+  andesite solo          [--seed N] [--record NAME]    one player, no server and no network
   andesite host          [--port 27961] [--bots N] [--seed N] [--record NAME]
   andesite server        [--port 27961] [--bots N] [--seed N] [--record NAME]
   andesite client        [--connect HOST:PORT] [--record NAME]
   andesite replay-server FILE [--seed N]
   andesite replay-client FILE
+  andesite replay-solo FILE   [--seed N]
 options:
   --data DIR          tuning data (default: andesite/data, searched upward from here)
   --demo              demo build rules (demo.json: only its levels open)
@@ -67,8 +70,8 @@ debugging:
   --ui LIST           open these at start: inventory,character,automap,menu,shop (shop: walk to the vendor)
   --autoplay SEED     a bot plays the windowed client (visual checks; pointer in world units)
   --spawn A,B,...      with --start-region: these enemies appear around the first hero
-  --start-region N    heroes join in region N with every skill (pass it to replay-server too)
---record NAME writes NAME.server.bgj and/or NAME.client.bgj
+  --start-region N    heroes join in region N with every skill (pass it to replays too)
+--record NAME writes NAME.server.bgj, NAME.client.bgj or NAME.solo.bgj
 )";
 
 /// Panels the windowed client opens at start (the --ui debugging aid).
@@ -194,6 +197,26 @@ std::unique_ptr<std::ofstream> openJournal(const std::optional<std::string>& pat
     return stream;
 }
 
+void printLine(const char* tag, const std::string& message) { std::cout << "[" << tag << "] " << message << "\n"; }
+
+/// Prints travels, boss kills and deaths.
+void logEvents(andesite::GameSimulation<S>& simulation, const char* tag) {
+    simulation.onTickCompleted = [&simulation, tag](int tick, const andesite::GameEvents& events) {
+        const std::string at = "tick " + std::to_string(tick) + ": ";
+        for (const auto& t : events.traveled.all())
+            printLine(tag, at + "player " + std::to_string(t.playerId) + " travelled to " + simulation.world().region(t.toRegion).displayName);
+        for (const auto& k : events.killed.all())
+            if (k.boss) printLine(tag, at + simulation.data().characters()[static_cast<size_t>(k.character)].displayName + " slain");
+        for (const auto& d : events.heroDied.all()) printLine(tag, at + "player " + std::to_string(d.playerId) + " died");
+    };
+}
+
+std::string hashText(const andesite::GameSimulation<S>& simulation) {
+    char hash[17];
+    std::snprintf(hash, sizeof hash, "%016llX", static_cast<unsigned long long>(simulation.stateHash()));
+    return hash;
+}
+
 /// One server: ledger -> generic server -> game simulation.
 class ServerMachine {
 public:
@@ -203,15 +226,8 @@ public:
         simulation.setStartRegion(startRegion);
         simulation.setStartSpawns(std::move(spawn));
         if (!verbose) return;
-        server.log = [](const std::string& message) { std::cout << "[server] " << message << "\n"; };
-        simulation.onTickCompleted = [this](int tick, const andesite::GameEvents& events) {
-            for (const auto& t : events.traveled.all())
-                std::cout << "[server] tick " << tick << ": player " << t.playerId << " travelled to "
-                          << simulation.world().region(t.toRegion).displayName << "\n";
-            for (const auto& k : events.killed.all())
-                if (k.boss) std::cout << "[server] tick " << tick << ": " << simulation.data().characters()[static_cast<size_t>(k.character)].displayName << " slain\n";
-            for (const auto& d : events.heroDied.all()) std::cout << "[server] tick " << tick << ": player " << d.playerId << " died\n";
-        };
+        server.log = [](const std::string& message) { printLine("server", message); };
+        logEvents(simulation, "server");
     }
 
     bool step() {
@@ -222,9 +238,7 @@ public:
     }
 
     std::string summary() const {
-        char hash[17];
-        std::snprintf(hash, sizeof hash, "%016llX", static_cast<unsigned long long>(simulation.stateHash()));
-        return "ticks=" + std::to_string(server.currentTick()) + " players=" + std::to_string(server.playerCount()) + " hash=" + hash;
+        return "ticks=" + std::to_string(server.currentTick()) + " players=" + std::to_string(server.playerCount()) + " hash=" + hashText(simulation);
     }
 
     andesite::GameSimulation<S> simulation;
@@ -237,15 +251,15 @@ private:
 
 /// Pointer pixels -> ground through the view's camera (people), or region-local units (bots).
 struct ClientParts {
-    andesite::ClientGame<S> game;
+    andesite::GameState<S>& game;
     andesite::GameView<S> view;
     andesite::DirectPicker direct;
     andesite::HeroController<S> controller;
     /// The in-game UI: people only (bots point in region units, not pixels).
     std::optional<andesite::GameUi<S>> ui;
 
-    ClientParts(const andesite::GameData& data, bool directPointer)
-        : game(data), view(game, WindowWidth, WindowHeight),
+    ClientParts(andesite::GameState<S>& state, bool directPointer)
+        : game(state), view(game, WindowWidth, WindowHeight),
           controller(game, directPointer ? static_cast<const andesite::IGroundPicker&>(direct) : static_cast<const andesite::IGroundPicker&>(view)) {
         view.setController(&controller);
         if (!directPointer) {
@@ -303,7 +317,7 @@ public:
         return save;
     }
 
-    void maybeSave(const andesite::ClientGame<S>& game, uint32_t now, bool force) {
+    void maybeSave(const andesite::GameState<S>& game, uint32_t now, bool force) {
         if (!force && now - lastCheck_ < 5000) return;
         lastCheck_ = now;
         const auto save = game.currentSave();
@@ -336,12 +350,12 @@ std::filesystem::path settingsFile;
 /// Fullscreen unless asked for a window, or an automated run (screenshots keep their size).
 bool startFullscreen(const Options& o, bool setting) { return setting && !o.windowed && o.frames == 0; }
 
-/// One client: ledger -> controller -> generic client -> client game -> (optional) window.
-class ClientMachine {
+/// One player: ledger -> controller -> game (over the network or in this process) -> (optional)
+/// window, sound and character save.
+class PlayerMachine {
 public:
-    ClientMachine(ClientParts& parts, bg::IClock& clock, bg::IEventSource& source, bg::IPacketSender& sender, bg::sdl::SdlPlatform* window, bool replay)
-        : parts_(parts), client_(sender, parts.controller, parts.game, Config::TicksPerSecond), clock_(clock), source_(source), window_(window),
-          replay_(replay) {
+    PlayerMachine(ClientParts& parts, bg::IClock& clock, bg::IEventSource& source, bg::sdl::SdlPlatform* window, bool replay)
+        : parts_(parts), clock_(clock), source_(source), window_(window), replay_(replay) {
         if (window != nullptr) parts.view.setArt(sharedArt());
         if (window != nullptr && parts.ui)
             if (andesite::SoundBank* bank = sharedSound(parts.game.data())) {
@@ -350,19 +364,14 @@ public:
                 parts.ui->setSoundHook([this](const std::string& event) { sound_->play2d(event); });
             }
     }
-    ~ClientMachine() {
+    virtual ~PlayerMachine() {
         if (store_) store_->maybeSave(parts_.game, clock_.nowMs(), true);
-        client_.disconnect();
     }
-    /// Play this character (and keep its save up to date).
-    void useCharacter(std::unique_ptr<CharacterStore> store) {
-        store_ = std::move(store);
-        parts_.game.setCharacter(store_->load());
-    }
-    ClientMachine(const ClientMachine&) = delete;
-    ClientMachine& operator=(const ClientMachine&) = delete;
+    PlayerMachine(const PlayerMachine&) = delete;
+    PlayerMachine& operator=(const PlayerMachine&) = delete;
 
-    const bg::GameClient<HeroCommand>& client() const { return client_; }
+    /// Keep this character save up to date.
+    void setStore(std::unique_ptr<CharacterStore> store) { store_ = std::move(store); }
     /// The window was closed (or Escape pressed without a UI): leave the program, not just the game.
     bool windowClosed() const { return windowClosed_; }
     void setVolumes(float effects, float music) {
@@ -384,14 +393,17 @@ public:
             }
             paceToRecording(frame_.frameTime());
         }
-        client_.processFrame(frame_);
-        for (const auto& message : parts_.game.takeOutgoing()) client_.sendMessage(message);
+        const bool goesOn = play(frame_);
         if (store_) store_->maybeSave(parts_.game, frame_.frameTime(), false);
         if (sound_) sound_->update(frame_.frameTime()); // before the UI drains the feedback
         if (window_ != nullptr) parts_.view.render(*window_, frame_.frameTime());
         if (hasUi && parts_.ui->quitRequested()) quit = true;
-        return !quit && client_.state() != bg::ConnectionState::Rejected;
+        return !quit && goesOn;
     }
+
+protected:
+    /// Advances the game by one frame. Returns whether it goes on.
+    virtual bool play(const bg::FrameEventBuffer& frame) = 0;
 
 private:
     static bool wantsToQuit(const bg::FrameEventBuffer& frame, bool escapeQuits) {
@@ -422,7 +434,7 @@ public:
     /// What the client sees (visual checks: printed with the screenshot).
     void describe(std::ostream& out) const {
         const andesite::Snapshot* s = parts_.game.latest();
-        if (s == nullptr || !parts_.game.hasPrediction()) return;
+        if (s == nullptr || !parts_.game.hasHero()) return;
         const auto at = andesite::Motion<S>::toPoint(parts_.game.localHero().position);
         int living = 0, near = 0;
         for (const auto& e : s->enemies) {
@@ -436,7 +448,6 @@ public:
     }
 
 private:
-    bg::GameClient<HeroCommand> client_;
     bg::IClock& clock_;
     bg::IEventSource& source_;
     bg::sdl::SdlPlatform* window_;
@@ -448,13 +459,61 @@ private:
     std::unique_ptr<CharacterStore> store_;
 };
 
+/// A networked client: the game comes from a server.
+class ClientMachine final : public PlayerMachine {
+public:
+    ClientMachine(andesite::ClientGame<S>& game, ClientParts& parts, bg::IClock& clock, bg::IEventSource& source, bg::IPacketSender& sender,
+                  bg::sdl::SdlPlatform* window, bool replay)
+        : PlayerMachine(parts, clock, source, window, replay), game_(game), client_(sender, parts.controller, game, Config::TicksPerSecond) {}
+    ~ClientMachine() override { client_.disconnect(); }
+
+    /// Play this character (and keep its save up to date).
+    void useCharacter(std::unique_ptr<CharacterStore> store) {
+        game_.setCharacter(store->load());
+        setStore(std::move(store));
+    }
+    const bg::GameClient<HeroCommand>& client() const { return client_; }
+
+protected:
+    bool play(const bg::FrameEventBuffer& frame) override {
+        client_.processFrame(frame);
+        for (const auto& message : game_.takeOutgoing()) client_.sendMessage(message);
+        return client_.state() != bg::ConnectionState::Rejected;
+    }
+
+private:
+    andesite::ClientGame<S>& game_;
+    bg::GameClient<HeroCommand> client_;
+};
+
+/// A solo game: the simulation is called directly.
+class SoloMachine final : public PlayerMachine {
+public:
+    SoloMachine(andesite::LocalGame<S>& game, ClientParts& parts, bg::IClock& clock, bg::IEventSource& source, bg::sdl::SdlPlatform* window, bool replay)
+        : PlayerMachine(parts, clock, source, window, replay), game_(game), controller_(parts.controller) {
+        logEvents(game.simulation(), "solo");
+    }
+
+    std::string summary() const { return "ticks=" + std::to_string(game_.currentTick()) + " hash=" + hashText(game_.simulation()); }
+
+protected:
+    bool play(const bg::FrameEventBuffer& frame) override {
+        game_.processFrame(frame, controller_);
+        return true;
+    }
+
+private:
+    andesite::LocalGame<S>& game_;
+    andesite::HeroController<S>& controller_;
+};
+
 /// Clicks one hub-local point once the hero exists (the --walk debugging aid). Its events go
 /// through the ledger like any input, so a recorded client replays it.
 class ScriptedWalk final : public bg::IEventProducer {
 public:
-    ScriptedWalk(const andesite::ClientGame<S>& game, andesite::Point target) : game_(game), target_(target) {}
+    ScriptedWalk(const andesite::GameState<S>& game, andesite::Point target) : game_(game), target_(target) {}
     void poll(bg::FrameEventBuffer& frame, uint32_t now) override {
-        if (state_ == 0 && game_.hasPrediction()) {
+        if (state_ == 0 && game_.hasHero()) {
             bg::pushPointer(frame, now, target_.x, target_.y);
             bg::pushKey(frame, now, bg::Key::MouseLeft, true);
             state_ = 1;
@@ -465,7 +524,7 @@ public:
     }
 
 private:
-    const andesite::ClientGame<S>& game_;
+    const andesite::GameState<S>& game_;
     andesite::Point target_;
     int state_ = 0;
 };
@@ -484,6 +543,7 @@ struct LiveServer {
 
 struct LiveClient {
     bg::os::UdpTransport transport;
+    andesite::ClientGame<S> game;
     ClientParts parts;
     std::unique_ptr<andesite::WanderBot<S>> bot;
     std::unique_ptr<ScriptedWalk> walk;
@@ -493,10 +553,10 @@ struct LiveClient {
 
     LiveClient(const andesite::GameData& data, bg::IClock& clock, const std::string& host, uint16_t port, bg::sdl::SdlPlatform* window,
                const std::optional<std::string>& journalPath, std::optional<uint32_t> botSeed, std::optional<andesite::Point> walkTo)
-        : transport(bg::os::UdpTransport::connect(host, port)), parts(data, botSeed.has_value() || walkTo.has_value()),
+        : transport(bg::os::UdpTransport::connect(host, port)), game(data), parts(game, botSeed.has_value() || walkTo.has_value()),
           bot(botSeed ? std::make_unique<andesite::WanderBot<S>>(parts.game, *botSeed) : nullptr),
           walk(walkTo ? std::make_unique<ScriptedWalk>(parts.game, *walkTo) : nullptr), journal(openJournal(journalPath)),
-          source(clock, producers(window, bot.get(), walk.get(), transport), journal.get()), machine(parts, clock, source, transport, window, false) {}
+          source(clock, producers(window, bot.get(), walk.get(), transport), journal.get()), machine(game, parts, clock, source, transport, window, false) {}
 
     static std::vector<bg::IEventProducer*> producers(bg::sdl::SdlPlatform* window, bg::IEventProducer* bot, bg::IEventProducer* walk,
                                                       bg::os::UdpTransport& transport) {
@@ -517,14 +577,17 @@ std::vector<std::unique_ptr<LiveClient>> makeBots(const andesite::GameData& data
     return bots;
 }
 
-/// A person's client plays its saved character; automated runs (--autoplay, --walk) never save.
+/// A person plays their saved character; automated runs (--autoplay, --walk) never save.
+std::unique_ptr<CharacterStore> characterStore(const Options& o) {
+    if (o.noSave || o.autoplay || o.walk || o.startRegion > 0) return nullptr;
+    return std::make_unique<CharacterStore>(savesDir / (o.character + ".sav"));
+}
 void useCharacter(const Options& o, LiveClient& client) {
-    if (o.noSave || o.autoplay || o.walk || o.startRegion > 0) return;
-    client.machine.useCharacter(std::make_unique<CharacterStore>(savesDir / (o.character + ".sav")));
+    if (auto store = characterStore(o)) client.machine.useCharacter(std::move(store));
 }
 
 template <class BeforeClient>
-void runFrames(const Options& o, ClientMachine& client, bg::sdl::SdlPlatform& window, BeforeClient beforeClient) {
+void runFrames(const Options& o, PlayerMachine& client, bg::sdl::SdlPlatform& window, BeforeClient beforeClient) {
     for (int frame = 0; o.frames == 0 || frame < o.frames; frame++) {
         beforeClient();
         if (o.screenshot && o.frames > 0 && frame == o.frames - 1) {
@@ -550,6 +613,51 @@ int runHost(const Options& o, const andesite::GameData& data) {
     bots.clear();
     server.machine.step();
     std::cout << "[server] final: " << server.machine.summary() << "\n";
+    return 0;
+}
+
+/// Brings the saved character into a solo game through the ledger.
+class SavedCharacter final : public bg::IEventProducer {
+public:
+    explicit SavedCharacter(std::optional<andesite::CharacterSave> save) : save_(std::move(save)) {}
+    void poll(bg::FrameEventBuffer& frame, uint32_t now) override {
+        if (!save_) return;
+        if (!andesite::LocalGame<S>::pushCharacter(frame, now, *save_)) throw std::runtime_error("the character save is too large");
+        save_.reset();
+    }
+
+private:
+    std::optional<andesite::CharacterSave> save_;
+};
+
+void setUpSolo(const Options& o, andesite::LocalGame<S>& game) {
+    game.simulation().setStartRegion(o.startRegion);
+    game.simulation().setStartSpawns(o.spawn);
+}
+
+int runSolo(const Options& o, const andesite::GameData& data) {
+    bg::os::SystemClock clock;
+    bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - solo", WindowWidth, WindowHeight, o.vsync);
+    if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
+    andesite::LocalGame<S> game(data, o.seed);
+    setUpSolo(o, game);
+    ClientParts parts(game, o.autoplay.has_value() || o.walk.has_value());
+
+    auto store = characterStore(o);
+    SavedCharacter character(store ? store->load() : std::nullopt);
+    std::optional<andesite::WanderBot<S>> bot;
+    std::optional<ScriptedWalk> walk;
+    std::vector<bg::IEventProducer*> producers{&character};
+    if (o.autoplay) producers.push_back(&bot.emplace(game, *o.autoplay));
+    if (o.walk) producers.push_back(&walk.emplace(game, *o.walk));
+    else producers.push_back(&window);
+    const auto journal = openJournal(o.journalPath("solo"));
+    bg::LiveEventSource source(clock, producers, journal.get());
+
+    SoloMachine machine(game, parts, clock, source, &window, false);
+    if (store) machine.setStore(std::move(store));
+    runFrames(o, machine, window, [] {});
+    printLine("solo", "final: " + machine.summary());
     return 0;
 }
 
@@ -601,9 +709,26 @@ int replayClient(const Options& o, const andesite::GameData& data) {
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - replay", WindowWidth, WindowHeight, o.vsync);
     if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
     // A recorded --walk or --autoplay client used region-local pointer units; a person's pixels.
-    ClientParts parts(data, o.walk.has_value() || o.autoplay.has_value());
-    ClientMachine client(parts, clock, source, bg::NullPacketSender::instance(), &window, true);
+    andesite::ClientGame<S> game(data);
+    ClientParts parts(game, o.walk.has_value() || o.autoplay.has_value());
+    ClientMachine client(game, parts, clock, source, bg::NullPacketSender::instance(), &window, true);
     runFrames(o, client, window, [] {});
+    return 0;
+}
+
+int replaySolo(const Options& o, const andesite::GameData& data) {
+    bg::os::SystemClock clock;
+    std::ifstream in(o.requireFile(), std::ios::binary);
+    if (!in) throw std::runtime_error("cannot read " + o.requireFile());
+    bg::ReplayEventSource source(in);
+    bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - replay", WindowWidth, WindowHeight, o.vsync);
+    if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
+    andesite::LocalGame<S> game(data, o.seed);
+    setUpSolo(o, game);
+    ClientParts parts(game, o.walk.has_value() || o.autoplay.has_value());
+    SoloMachine machine(game, parts, clock, source, &window, true);
+    runFrames(o, machine, window, [] {});
+    printLine("solo", "final: " + machine.summary());
     return 0;
 }
 
@@ -827,11 +952,13 @@ int main(int argc, char** argv) {
         }
         data.setDemoActive(o.demo);
         if (o.mode == "play") return runFrontEnd(o, data);
+        if (o.mode == "solo") return runSolo(o, data);
         if (o.mode == "host") return runHost(o, data);
         if (o.mode == "server") return runServer(o, data);
         if (o.mode == "client") return runClient(o, data);
         if (o.mode == "replay-server") return replayServer(o, data);
         if (o.mode == "replay-client") return replayClient(o, data);
+        if (o.mode == "replay-solo") return replaySolo(o, data);
         std::cerr << Usage;
         return 1;
     } catch (const std::invalid_argument& e) {

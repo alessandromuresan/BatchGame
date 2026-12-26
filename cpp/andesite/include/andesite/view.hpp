@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "andesite/character_art.hpp"
-#include "andesite/client_game.hpp"
+#include "andesite/game_state.hpp"
 #include "andesite/controller.hpp"
 #include "andesite/random.hpp"
 #include "andesite/ui.hpp"
@@ -344,7 +344,7 @@ class GameView final : public bg::IGameView, public IGroundPicker {
 public:
     using O = bg::ScalarOps<S>;
 
-    GameView(const ClientGame<S>& game, int width, int height) : game_(game), width_(width), height_(height) {}
+    GameView(const GameState<S>& game, int width, int height) : game_(game), width_(width), height_(height) {}
 
     /// The controller's walking destination, for the marker (optional).
     void setController(const HeroController<S>* controller) { controller_ = controller; }
@@ -405,7 +405,7 @@ public:
         height_ = r.height();
         const World* world = game_.world();
         const Snapshot* latest = game_.latest();
-        if (world == nullptr || latest == nullptr || !game_.hasPrediction()) {
+        if (world == nullptr || latest == nullptr || !game_.hasHero()) {
             bg::gfx::Camera idle;
             idle.orthographic = true;
             idle.eye = {0, 100, 100};
@@ -905,7 +905,7 @@ private:
         r.drawSilhouette(cylinder_, Mat4::translation({x, 0, y}) * Mat4::scaling({40, 150, 40}), {color.r, color.g, color.b, 110});
     }
 
-    const ClientGame<S>& game_;
+    const GameState<S>& game_;
     const HeroController<S>* controller_ = nullptr;
     int width_;
     int height_;

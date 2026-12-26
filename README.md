@@ -71,6 +71,11 @@ in the simulation**. The tests also instantiate everything with `float`.
   Bugs are `BG_ASSERT`s. The platform layers, the executables and the journal reader still throw.
 - `bg::FixedVector<T, N>` is a vector with inline storage and a fixed capacity. Items, bags, belts and
   vendor stock use it; `DataLimits` has the capacities, and loading refuses tuning beyond them.
+- **Solo play without a server.** `andesite solo` runs the simulation in the same process and calls it
+  directly: no packets, no prediction, one copy of the world. This is how the PlayStation 1 build will
+  work. The controller, view, UI and sound read a `GameState`, which either `ClientGame` (network) or
+  `LocalGame` (solo) provides. A test checks that the same commands give the same game, tick by tick,
+  both ways. `--record NAME` writes `NAME.solo.bgj`, and `andesite replay-solo` replays it.
 - **3D.** The engine's `IRenderer` is a 3D renderer: upload meshes once (`bg::gfx::meshes` has box,
   cylinder and sphere), then draw them each frame with a model matrix, colour and emissive amount,
   under an orthographic or perspective `bg::gfx::Camera`, with depth testing and one directional light.

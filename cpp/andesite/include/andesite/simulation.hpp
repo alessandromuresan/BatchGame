@@ -232,6 +232,10 @@ public:
         ClientRequest r;
         if (decodeRequest(message, r)) handle(playerId, r);
     }
+    /// The same without a message (solo play).
+    void request(int playerId, const ClientRequest& r) {
+        if (hero(playerId).motion.connected) handle(playerId, r);
+    }
 
     HeroCommand sanitize(const HeroCommand& c) const override {
         HeroCommand clean = c;
@@ -267,6 +271,21 @@ public:
 
     size_t writeSnapshot(int forPlayer, std::span<uint8_t> destination) const override {
         Snapshot s;
+        fillSnapshot(forPlayer, &s);
+        return andesite::writeSnapshot(s, destination);
+    }
+
+    /// What a player may see. `result` may be an old snapshot: its lists keep their memory.
+    void fillSnapshot(int forPlayer, Snapshot* result) const {
+        Snapshot& s = *result;
+        s.heroes = {};
+        s.self = {};
+        s.enemies.clear();
+        s.projectiles.clear();
+        s.effects.clear();
+        s.townPortals.clear();
+        s.groundItems.clear();
+        s.npcs.clear();
         for (size_t i = 0; i < heroes_.size(); i++) {
             const HeroState<S>& h = heroes_[i];
             SnapshotHero& out = s.heroes[i];
@@ -353,7 +372,6 @@ public:
             if (g.region == region) s.groundItems.push_back({g.id, g.position.x, g.position.y, g.item});
         if (region == 0)
             for (const Npc& n : npcs_) s.npcs.push_back({static_cast<uint8_t>(n.def), n.action, n.actionSeq, n.stock});
-        return andesite::writeSnapshot(s, destination);
     }
 
     uint64_t stateHash() const override {

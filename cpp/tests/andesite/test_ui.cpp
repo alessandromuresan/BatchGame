@@ -43,7 +43,7 @@ struct Town {
     atest::Session<S> session{1};
     const GameData& data = atest::gameData();
 
-    Town() { REQUIRE(session.runUntil([&] { return session.client(0).game.hasPrediction() && session.client(0).game.latest() != nullptr; }, 3000)); }
+    Town() { REQUIRE(session.runUntil([&] { return session.client(0).game.hasHero() && session.client(0).game.latest() != nullptr; }, 3000)); }
     atest::TestClient<S>& client() { return session.client(0); }
     Point hero() { return Motion<S>::toPoint(client().game.localHero().position); }
     const Snapshot& snapshot() { return *client().game.latest(); }

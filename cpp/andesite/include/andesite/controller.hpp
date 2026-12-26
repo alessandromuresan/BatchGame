@@ -10,7 +10,7 @@
 #include <optional>
 #include <vector>
 
-#include "andesite/client_game.hpp"
+#include "andesite/game_state.hpp"
 #include "andesite/command.hpp"
 #include "bg/client.hpp"
 #include "bg/input.hpp"
@@ -63,7 +63,7 @@ public:
     using V = bg::Vec2<S>;
     using M = Motion<S>;
 
-    HeroController(ClientGame<S>& game, const IGroundPicker& picker) : game_(game), picker_(picker) {}
+    HeroController(GameState<S>& game, const IGroundPicker& picker) : game_(game), picker_(picker) {}
 
     /// The UI: sees input first (optional).
     void setInputLayer(IInputLayer* layer) { layer_ = layer; }
@@ -153,7 +153,7 @@ public:
     HeroCommand build(int) override {
         HeroCommand cmd;
         const World* world = game_.world();
-        if (world == nullptr || !game_.hasPrediction()) return cmd;
+        if (world == nullptr || !game_.hasHero()) return cmd;
         const HeroMotion<S>& hero = game_.localHero();
         cmd.travelSeq = hero.travelSeq;
         copyRequest(cmd);
@@ -378,7 +378,7 @@ private:
         return {O::cos(radians), O::sin(radians)};
     }
 
-    ClientGame<S>& game_;
+    GameState<S>& game_;
     const IGroundPicker& picker_;
     IInputLayer* layer_ = nullptr;
     std::function<void(int)> onTalk_;

@@ -5,7 +5,7 @@
 // would, in region-local units (pair it with DirectPicker), so it exercises the whole client.
 #include <cstdint>
 
-#include "andesite/client_game.hpp"
+#include "andesite/game_state.hpp"
 #include "andesite/random.hpp"
 #include "bg/input.hpp"
 #include "bg/ledger.hpp"
@@ -15,7 +15,7 @@ namespace andesite {
 template <bg::SimScalar S>
 class WanderBot final : public bg::IEventProducer {
 public:
-    WanderBot(const ClientGame<S>& game, uint32_t seed) : game_(game), rng_(seed) {}
+    WanderBot(const GameState<S>& game, uint32_t seed) : game_(game), rng_(seed) {}
 
     void poll(bg::FrameEventBuffer& frame, uint32_t now) override {
         if (releasePending_) {
@@ -24,7 +24,7 @@ public:
             return;
         }
         const World* world = game_.world();
-        if (world == nullptr || !game_.hasPrediction()) return;
+        if (world == nullptr || !game_.hasHero()) return;
         if (nextActionAt_ != 0 && static_cast<int32_t>(now - nextActionAt_) < 0) return;
         nextActionAt_ = now + static_cast<uint32_t>(rng_.range(1200, 3200));
 
@@ -90,7 +90,7 @@ private:
         return best;
     }
 
-    const ClientGame<S>& game_;
+    const GameState<S>& game_;
     Random rng_;
     uint32_t nextActionAt_ = 0;
     bool releasePending_ = false;

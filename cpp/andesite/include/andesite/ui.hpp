@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "andesite/client_game.hpp"
+#include "andesite/game_state.hpp"
 #include "andesite/controller.hpp"
 #include "andesite/items.hpp"
 #include "andesite/menu.hpp"
@@ -60,7 +60,7 @@ public:
         static constexpr uint32_t GameEndDelayMs = 7000;
     };
 
-    GameUi(ClientGame<S>& game, HeroController<S>& controller) : game_(game), controller_(controller) {
+    GameUi(GameState<S>& game, HeroController<S>& controller) : game_(game), controller_(controller) {
         controller_.setInputLayer(this);
         controller_.setOnTalk([this](int npc) { openShop(npc); });
     }
@@ -922,7 +922,7 @@ public:
     }
 
 private:
-    ClientGame<S>& game_;
+    GameState<S>& game_;
     HeroController<S>& controller_;
     bg::ui::TextPainter text_;
     Layout layout_;
