@@ -169,7 +169,7 @@ TEST_CASE_TEMPLATE("solo: the same commands give the same game as over a server"
     REQUIRE(abilities > 5);
 
     // The same, straight into the simulation.
-    LocalGame<S> solo(gameData(), 77);
+    LocalGame<S> solo(gameData(), 77, RegionLoading::All); // as the server does
     solo.simulation().setStartRegion(2);
     solo.simulation().setStartSpawns({"Husk", "Brute", "Slinger"});
     int firstDifference = 0;
@@ -261,4 +261,156 @@ TEST_CASE_TEMPLATE("solo: a journal replays the same game, saved character inclu
     for (frame.reset(); source.fillFrame(frame); frame.reset()) replayed.processFrame(frame, controller);
     CHECK(replayed.currentTick() == live.game.currentTick());
     CHECK(replayed.simulation().stateHash() == live.game.simulation().stateHash());
+}
+
+TEST_CASE("regions: loaded one at a time, the world is the same") {
+    const World all(gameData(), 1234);
+    World one(gameData(), 1234, RegionLoading::OnDemand);
+    REQUIRE(one.regionCount() == all.regionCount());
+    REQUIRE(one.portals().size() == all.portals().size());
+    for (size_t i = 0; i < all.portals().size(); i++) {
+        CHECK(one.portals()[i].position == all.portals()[i].position);
+        CHECK(one.portals()[i].destination == all.portals()[i].destination);
+        CHECK(one.portals()[i].destRegion == all.portals()[i].destRegion);
+    }
+    for (int round = 0; round < 2; round++) // loading again after unloading, too
+        for (int i = 0; i < all.regionCount(); i++) {
+            const Region &a = all.region(i), &b = one.region(i);
+            CHECK_FALSE(b.loaded);
+            CHECK(b.arrival == a.arrival);
+            CHECK(b.width == a.width);
+            CHECK_FALSE(one.findPath(i, a.arrival, a.arrival).size() > 0);
+            one.load(i);
+            CHECK(b.layout.grid.cells == a.layout.grid.cells);
+            CHECK(b.layout.props == a.layout.props);
+            CHECK(b.layout.enemySpawns == a.layout.enemySpawns);
+            CHECK(b.layout.torches == a.layout.torches);
+            CHECK(b.blockers.size() == a.blockers.size());
+            bool sameNav = b.nav.width() == a.nav.width() && b.nav.height() == a.nav.height();
+            for (int y = 0; y < a.nav.height(); y++)
+                for (int x = 0; x < a.nav.width(); x++) sameNav = sameNav && a.nav.walkable({x, y}) == b.nav.walkable({x, y});
+            CHECK(sameNav);
+            one.unload(i);
+            CHECK(b.layout.grid.cells.capacity() == 0);
+        }
+}
+
+TEST_CASE_TEMPLATE("regions: a first visit finds the same enemies as with everything loaded", S, bg::Fixed12, float) {
+    GameSimulation<S> all(gameData(), 1234), one(gameData(), 1234, RegionLoading::OnDemand);
+    CHECK(one.enemies().empty());
+    one.onPlayerJoined(0);
+    for (int region = 1; region < one.world().regionCount(); region++) {
+        one.teleport(0, region, one.world().region(region).arrival);
+        for (const Region& r : one.world().regions()) CHECK(r.loaded == (r.index == region));
+        size_t i = 0;
+        bool same = true;
+        for (const auto& e : all.enemies()) {
+            if (e.region != region) continue;
+            same = same && i < one.enemies().size() && one.enemies()[i].position == e.position && one.enemies()[i].character == e.character &&
+                   one.enemies()[i].attr.health == e.attr.health;
+            i++;
+        }
+        CHECK(same);
+        CHECK(i == one.enemies().size());
+    }
+    one.onPlayerLeft(0);
+    for (const Region& r : one.world().regions()) CHECK_FALSE(r.loaded);
+}
+
+TEST_CASE_TEMPLATE("regions: leave a boss fight for town, and it is where it was on return", S, bg::Fixed12, float) {
+    GameSimulation<S> sim(gameData(), 1234, RegionLoading::OnDemand);
+    sim.onPlayerJoined(0);
+    sim.setGodMode(0, true);
+    int region = -1;
+    for (const Region& r : sim.world().regions())
+        if (r.levelIndex >= 0 && r.layout.hasBossRoom && !gameData().levels()[static_cast<size_t>(r.levelIndex)].boss.empty()) region = r.index;
+    REQUIRE(region > 0);
+    int now = 0;
+    auto run = [&](int ticks) {
+        for (int i = 0; i < ticks; i++) {
+            HeroCommand c;
+            c.travelSeq = sim.heroState(0).motion.travelSeq;
+            const bg::PlayerInput<HeroCommand> input[] = {{0, c}};
+            sim.tick(++now, input);
+        }
+    };
+
+    // Fight until the boss has summoned help; wound it, wound a minion, kill something, drop an item.
+    const Point stand{sim.world().region(region).layout.bossPoint.x + 300, sim.world().region(region).layout.bossPoint.y};
+    sim.teleport(0, region, stand);
+    uint16_t boss = 0, minion = 0, victim = 0;
+    for (const auto& e : sim.enemies()) (e.boss ? boss : victim) = e.id;
+    REQUIRE(boss != 0);
+    REQUIRE(victim != 0);
+    for (int i = 0; i < 1200 && minion == 0; i++) {
+        run(1);
+        for (const auto& e : sim.enemies())
+            if (e.summoned) minion = e.id;
+    }
+    REQUIRE(minion != 0);
+    sim.hurtEnemy(boss, 37, 0);
+    sim.hurtEnemy(minion, 3, 0);
+    sim.hurtEnemy(victim, 100000, 0);
+    const uint16_t dropped = sim.dropItem(region, stand, items::makePotion(gameData(), 0, sim.uids()));
+    REQUIRE(sim.findEnemy(victim)->dead);
+    std::vector<Enemy<S>> before;
+    for (const auto& e : sim.enemies())
+        if (!e.dead) before.push_back(e);
+
+    // To town, for longer than it takes a region to fall asleep.
+    sim.teleport(0, 0, sim.world().hub().arrival);
+    CHECK(sim.enemies().empty());
+    CHECK_FALSE(sim.world().region(region).loaded);
+    run(10 * Config::TicksPerSecond);
+
+    sim.teleport(0, region, stand);
+    REQUIRE(sim.enemies().size() == before.size());
+    for (size_t i = 0; i < before.size(); i++) {
+        const Enemy<S>&a = sim.enemies()[i], &b = before[i];
+        CHECK(a.id == b.id);
+        CHECK(a.character == b.character);
+        CHECK(a.position == b.position);
+        CHECK(a.facing == b.facing);
+        CHECK(a.attr.health == b.attr.health);
+        CHECK(a.attr.maxHealth == b.attr.maxHealth);
+        CHECK(a.itemLevel == b.itemLevel);
+        CHECK(a.radius == b.radius);
+        CHECK(a.summoned == b.summoned);
+        CHECK(a.summoner == b.summoner);
+        if (a.boss) CHECK(a.cooldowns[0] == b.cooldowns[0]);
+    }
+    CHECK(sim.findEnemy(boss)->attr.health < sim.findEnemy(boss)->attr.maxHealth);
+    CHECK(sim.findEnemy(victim) == nullptr); // still dead
+    bool item = false;
+    for (const auto& g : sim.groundItems()) item = item || (g.id == dropped && g.region == region);
+    CHECK(item);
+
+    // The fight goes on, and a dead boss stays dead (its portal home stays open).
+    bool attacked = false;
+    for (int i = 0; i < 600; i++) {
+        run(1);
+        attacked = attacked || sim.findEnemy(boss)->cooldowns[0] > 0 || sim.findEnemy(boss)->phase != BossPhase::None;
+    }
+    CHECK(attacked);
+    sim.hurtEnemy(boss, 100000, 0);
+    sim.teleport(0, 0, sim.world().hub().arrival);
+    sim.teleport(0, region, stand);
+    CHECK(sim.findEnemy(boss) == nullptr);
+    CHECK(sim.townPortals().size() == 1);
+}
+
+TEST_CASE_TEMPLATE("regions: a solo player never sees one region's enemies in another", S, bg::Fixed12, float) {
+    SoloPlayer<S> p;
+    p.run(50);
+    auto& sim = p.game.simulation();
+    for (int region : {1, 2, 1, 0, 2}) {
+        sim.teleport(0, region, sim.world().region(region).arrival);
+        for (int i = 0; i < 20; i++) {
+            p.run(7);
+            if (p.game.localHero().region != region) continue; // no tick yet
+            CHECK(p.game.latest()->heroes[0].region == region);
+            CHECK(p.game.latest()->enemies.size() == sim.enemies().size());
+        }
+        CHECK(p.game.localHero().region == region);
+    }
 }

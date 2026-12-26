@@ -7,6 +7,9 @@
 // the simulation never needs to add two regions' coordinates, and fixed point keeps its full
 // precision. `Region::origin` is the region's place in the original game's world layout,
 // kept for presentation (the automap) and for cross-checking with the UE version.
+//
+// A region is mostly its terrain, collision and pathfinding data. Those can be unloaded and
+// generated again from the seed; names, sizes, arrival points and portals always stay.
 #include <algorithm>
 #include <cstdint>
 #include <optional>
@@ -18,6 +21,10 @@
 #include "bg/grid.hpp"
 
 namespace andesite {
+
+/// Which regions keep their terrain in memory: all of them (multiplayer), or only what load()
+/// asked for (solo: where the hero is).
+enum class RegionLoading : uint8_t { All, OnDemand };
 
 enum class RegionKind : uint8_t { Hub, Outdoor, Dungeon };
 
@@ -37,7 +44,8 @@ struct Region {
     Point origin; // world layout (presentation)
     int width = 0;
     int height = 0;
-    AreaLayout layout; // empty grid for the hub
+    bool loaded = false; // else: no grid, props, torches, spawns, blockers or nav
+    AreaLayout layout;   // empty grid for the hub
     Point arrival;     // where travelling here places a hero (clear of any portal)
 
     // ---- collision (derived from the layout) ----
@@ -110,7 +118,12 @@ public:
     static constexpr int NavRadius = 45;
     static constexpr int HeroRadius = 40;
 
-    World(const GameData& data, uint32_t seed);
+    World(const GameData& data, uint32_t seed, RegionLoading loading = RegionLoading::All);
+
+    /// Generates a region's terrain, collision and nav grid again (no-op if loaded).
+    void load(int index);
+    /// Frees them. Everything there is then solid.
+    void unload(int index);
 
     uint32_t seed() const { return seed_; }
     const GameData& data() const { return data_; }
@@ -136,11 +149,13 @@ public:
     Point bossPortalSpot(int regionIndex, Point feet) const;
 
     /// A deterministic content hash of the generated world (layouts, portals), for tests and to
-    /// check that server and client built the same world.
+    /// check that server and client built the same world. Every region must be loaded.
     uint64_t hash() const;
 
 private:
-    void createLayout();
+    void createLayout(RegionLoading loading);
+    AreaLayout generate(const Region& region) const;
+    static void freeLayout(AreaLayout& layout);
     void buildCollision(Region& region);
     void buildNav(Region& region);
     void createPortals();

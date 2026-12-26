@@ -87,6 +87,29 @@ struct Enemy {
     uint16_t telegraph = 0; // effect id
 };
 
+/// What is remembered of an enemy while its region is unloaded: 24 bytes. The rest follows from
+/// its character, or starts afresh (what it was doing, its attack cooldown).
+template <bg::SimScalar S>
+struct RememberedEnemy {
+    uint16_t id = 0;
+    uint16_t summoner = 0;
+    uint8_t character = 0;
+    uint8_t itemLevel = 1;
+    Angle16 facing = 0;
+    bg::Vec2<S> position{};
+    S health{};
+    S maxHealth{};
+};
+
+/// A region the heroes have left. Ground items and town portals need nothing here: the
+/// simulation keeps those of every region.
+template <bg::SimScalar S>
+struct RegionMemory {
+    bool visited = false; // its enemies were spawned: whoever is missing below is dead
+    std::vector<RememberedEnemy<S>> enemies;
+    std::vector<Enemy<S>> bosses; // complete: a fight goes on where it was left
+};
+
 template <bg::SimScalar S>
 struct Projectile {
     uint16_t id = 0;

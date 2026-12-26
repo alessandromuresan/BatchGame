@@ -150,7 +150,10 @@ public:
     using M = Motion<S>;
     using V = bg::Vec2<S>;
 
-    GameSimulation(const GameData& data, uint32_t worldSeed) : data_(data), world_(data, worldSeed), rng_(mixSeed(worldSeed, 0xA11CEu)) {
+    /// With RegionLoading::OnDemand only regions with heroes in them are loaded. Leaving one
+    /// remembers its living enemies (see RegionMemory) and coming back restores them.
+    GameSimulation(const GameData& data, uint32_t worldSeed, RegionLoading loading = RegionLoading::All)
+        : data_(data), loading_(loading), world_(data, worldSeed, loading), memory_(static_cast<size_t>(world_.regionCount())), rng_(mixSeed(worldSeed, 0xA11CEu)) {
         heroStatsIndex_ = data_.characterIndex("Hero");
         const CharacterStats& hero = data_.character("Hero");
         heroSpeed_ = O::divInt(toScalar<S>(hero.moveSpeed), Config::TicksPerSecond);
@@ -161,7 +164,8 @@ public:
         }
         regionOccupiedAt_.assign(static_cast<size_t>(world_.regionCount()), -CombatTuning::RegionLingerTicks - 1);
         lootRng_.reseed(mixSeed(worldSeed, 0x1007u));
-        spawnEnemies();
+        for (const Region& region : world_.regions())
+            if (region.loaded) spawnEnemies(region);
         createNpcs();
     }
 
@@ -220,7 +224,10 @@ public:
         }
     }
 
-    void onPlayerLeft(int playerId) override { hero(playerId) = HeroState<S>{}; }
+    void onPlayerLeft(int playerId) override {
+        hero(playerId) = HeroState<S>{};
+        updateLoadedRegions();
+    }
 
     void onMessage(int playerId, std::span<const uint8_t> message) override {
         if (playerId < 0 || playerId >= Config::MaxPlayers || message.empty() || !hero(playerId).motion.connected) return;
@@ -411,6 +418,13 @@ public:
             hash.add(O::bits(p.position.x));
             hash.add(O::bits(p.position.y));
         }
+        for (const RegionMemory<S>& m : memory_) {
+            for (const RememberedEnemy<S>& e : m.enemies) {
+                hash.add(static_cast<uint32_t>(e.id));
+                hash.add(O::bits(e.health));
+            }
+            for (const Enemy<S>& e : m.bosses) hash.add(O::bits(e.attr.health));
+        }
         return hash.value();
     }
 
@@ -425,11 +439,13 @@ public:
         h.motion.push = {};
         h.motion.travelSeq++;
         h.inPortal = false;
+        updateLoadedRegions();
         regionOccupiedAt_[static_cast<size_t>(region)] = tick_;
         events_.traveled.emit({playerId, from, region});
     }
 
-    /// Spawn an enemy archetype (returns its id, or 0 if it does not exist or does not fit).
+    /// Spawn an enemy archetype (returns its id, or 0 if it does not exist, does not fit or its
+    /// region is not loaded).
     uint16_t spawnEnemy(const std::string& characterId, int region, Point at, int itemLevel = 1, Num healthMultiplier = num(1)) {
         return spawnArchetype(data_.characterIndex(characterId), region, at, healthMultiplier, itemLevel, false, 0, true);
     }
@@ -566,6 +582,7 @@ private:
         h.motion.push = {};
         h.motion.travelSeq++;
         h.inPortal = false;
+        updateLoadedRegions();
         if (from != 0) events_.traveled.emit({id, from, 0});
     }
 
@@ -714,80 +731,154 @@ private:
 
     // ---- enemies -------------------------------------------------------------------------------
 
-    void spawnEnemies() {
-        const auto& levels = data_.levels();
-        for (const Region& region : world_.regions()) {
-            if (region.levelIndex < 0) continue;
-            const LevelDef& level = levels[static_cast<size_t>(region.levelIndex)];
-            // Weights as integers in 1/1000.
-            int64_t total = 0;
-            for (const EnemySpawnEntry& e : level.enemies) total += scaledNum(e.weight, 1000);
-            if (total <= 0) continue;
-            const int itemLevel = std::max(1, level.order);
+    /// The first visit to a region: its boss and packs.
+    void spawnEnemies(const Region& region) {
+        if (region.levelIndex < 0) return;
+        const LevelDef& level = data_.levels()[static_cast<size_t>(region.levelIndex)];
+        // Weights as integers in 1/1000.
+        int64_t total = 0;
+        for (const EnemySpawnEntry& e : level.enemies) total += scaledNum(e.weight, 1000);
+        if (total <= 0) return;
+        const int itemLevel = std::max(1, level.order);
 
-            const bool bossRegion = !level.boss.empty() && region.kind == RegionKind::Dungeon && region.dungeonIndex == level.dungeonCount - 1 &&
-                                    region.layout.hasBossRoom;
+        const bool bossRegion = !level.boss.empty() && region.kind == RegionKind::Dungeon && region.dungeonIndex == level.dungeonCount - 1 &&
+                                region.layout.hasBossRoom;
+        if (bossRegion) {
+            const uint16_t id = spawnArchetype(data_.characterIndex(level.boss), region.index, region.layout.bossPoint, level.healthMultiplier, itemLevel,
+                                               false, 0, false);
+            if (Enemy<S>* boss = findEnemy(id)) face(boss->facing, boss->position, M::toVec(region.layout.cellCenter(region.layout.start)));
+        }
+
+        Random rng(region.seed + 1);
+        for (const Point local : region.layout.enemySpawns) {
             if (bossRegion) {
-                const uint16_t id = spawnArchetype(data_.characterIndex(level.boss), region.index, region.layout.bossPoint, level.healthMultiplier, itemLevel,
-                                                   false, 0, false);
-                if (Enemy<S>* boss = findEnemy(id)) face(boss->facing, boss->position, M::toVec(region.layout.cellCenter(region.layout.start)));
+                RectI room = region.layout.bossRoom;
+                room.minX -= 1;
+                room.minY -= 1;
+                room.maxX += 1;
+                room.maxY += 1;
+                if (room.contains(local)) continue;
             }
-
-            Random rng(region.seed + 1);
-            for (const Point local : region.layout.enemySpawns) {
-                if (bossRegion) {
-                    RectI room = region.layout.bossRoom;
-                    room.minX -= 1;
-                    room.minY -= 1;
-                    room.maxX += 1;
-                    room.maxY += 1;
-                    if (room.contains(local)) continue;
+            // Weighted pick from the level's enemy table.
+            int64_t pick = rng.weightedPick(total);
+            std::string enemyId = level.enemies.back().enemy;
+            for (const EnemySpawnEntry& e : level.enemies) {
+                pick -= scaledNum(e.weight, 1000);
+                if (pick < 0) {
+                    enemyId = e.enemy;
+                    break;
                 }
-                // Weighted pick from the level's enemy table.
-                int64_t pick = rng.weightedPick(total);
-                std::string enemyId = level.enemies.back().enemy;
-                for (const EnemySpawnEntry& e : level.enemies) {
-                    pick -= scaledNum(e.weight, 1000);
-                    if (pick < 0) {
-                        enemyId = e.enemy;
-                        break;
-                    }
+            }
+            const int character = data_.characterIndex(enemyId);
+            if (character < 0) continue;
+            const CharacterStats& stats = data_.characters()[static_cast<size_t>(character)];
+            // A pack around the spawn point: the first at the point, the rest on a small ring.
+            const int packSize = rng.range(std::max(1, stats.packMin), std::max(stats.packMin, stats.packMax));
+            const int ringStart = rng.range(0, 359);
+            for (int member = 0; member < packSize; member++) {
+                Point spot = local;
+                if (member > 0) {
+                    const int degrees = ringStart + member * 360 / std::max(1, packSize - 1);
+                    const S radians = O::divInt(O::mulInt(O::pi(), degrees), 180);
+                    spot.x += O::floorToInt(O::mulInt(O::cos(radians), World::PackRadius));
+                    spot.y += O::floorToInt(O::mulInt(O::sin(radians), World::PackRadius));
                 }
-                const int character = data_.characterIndex(enemyId);
-                if (character < 0) continue;
-                const CharacterStats& stats = data_.characters()[static_cast<size_t>(character)];
-                // A pack around the spawn point: the first at the point, the rest on a small ring.
-                const int packSize = rng.range(std::max(1, stats.packMin), std::max(stats.packMin, stats.packMax));
-                const int ringStart = rng.range(0, 359);
-                for (int member = 0; member < packSize; member++) {
-                    Point spot = local;
-                    if (member > 0) {
-                        const int degrees = ringStart + member * 360 / std::max(1, packSize - 1);
-                        const S radians = O::divInt(O::mulInt(O::pi(), degrees), 180);
-                        spot.x += O::floorToInt(O::mulInt(O::cos(radians), World::PackRadius));
-                        spot.y += O::floorToInt(O::mulInt(O::sin(radians), World::PackRadius));
-                    }
-                    const uint16_t id = spawnArchetype(character, region.index, spot, level.healthMultiplier, itemLevel, false, 0, false);
-                    if (Enemy<S>* e = findEnemy(id)) e->facing = static_cast<Angle16>(rng.range(0, 65535));
-                }
+                const uint16_t id = spawnArchetype(character, region.index, spot, level.healthMultiplier, itemLevel, false, 0, false);
+                if (Enemy<S>* e = findEnemy(id)) e->facing = static_cast<Angle16>(rng.range(0, 65535));
             }
         }
     }
 
-    uint16_t spawnArchetype(int character, int region, Point at, Num healthMultiplier, int itemLevel, bool summoned, uint16_t summoner, bool force) {
-        if (character < 0 || region < 0 || region >= world_.regionCount()) return 0;
+    // ---- loading regions -----------------------------------------------------------------------
+
+    /// With on-demand loading: exactly the regions with heroes in them are loaded. Called
+    /// whenever a hero changes region.
+    void updateLoadedRegions() {
+        if (loading_ == RegionLoading::All) return;
+        const auto occupied = [this](int region) {
+            return std::any_of(heroes_.begin(), heroes_.end(), [region](const HeroState<S>& h) { return h.motion.connected && h.motion.region == region; });
+        };
+        // Free first, then load: the two never need memory at the same time.
+        for (int r = 0; r < world_.regionCount(); r++)
+            if (world_.region(r).loaded && !occupied(r)) closeRegion(r);
+        for (int r = 0; r < world_.regionCount(); r++)
+            if (!world_.region(r).loaded && occupied(r)) openRegion(r);
+    }
+
+    void closeRegion(int region) {
+        RegionMemory<S>& m = memory_[static_cast<size_t>(region)];
+        const auto here = [region](const auto& thing) { return thing.region == region; };
+        m.visited = true;
+        m.enemies.reserve(static_cast<size_t>(
+            std::count_if(enemies_.begin(), enemies_.end(), [&](const Enemy<S>& e) { return here(e) && !e.dead && !e.boss; })));
+        for (Enemy<S>& e : enemies_) {
+            if (!here(e) || e.dead) continue;
+            if (!e.boss) {
+                m.enemies.push_back({e.id, e.summoner, static_cast<uint8_t>(e.character), static_cast<uint8_t>(e.itemLevel), e.facing, e.position,
+                                     e.attr.health, e.attr.maxHealth});
+                continue;
+            }
+            // Its target is gone; an interrupted wind-up starts over when a hero is back.
+            if (e.phase == BossPhase::ChargeWindup) e.cooldowns[1] = 0;
+            if (e.phase == BossPhase::SummonWindup) e.cooldowns[2] = 0;
+            e.phase = BossPhase::None;
+            e.telegraph = 0;
+            e.target = -1;
+            e.moving = false;
+            stop(e);
+            m.bosses.push_back(std::move(e));
+        }
+        enemies_.erase(std::remove_if(enemies_.begin(), enemies_.end(), here), enemies_.end());
+        projectiles_.erase(std::remove_if(projectiles_.begin(), projectiles_.end(), here), projectiles_.end());
+        effects_.erase(std::remove_if(effects_.begin(), effects_.end(), here), effects_.end());
+        world_.unload(region);
+    }
+
+    void openRegion(int region) {
+        world_.load(region);
+        RegionMemory<S>& m = memory_[static_cast<size_t>(region)];
+        if (!m.visited) {
+            spawnEnemies(world_.region(region));
+            return;
+        }
+        const size_t first = enemies_.size();
+        for (Enemy<S>& boss : m.bosses) enemies_.push_back(std::move(boss));
+        for (const RememberedEnemy<S>& r : m.enemies) {
+            Enemy<S> e = makeEnemy(r.id, r.character, region, r.itemLevel);
+            e.summoner = r.summoner;
+            e.summoned = r.summoner != 0;
+            e.facing = r.facing;
+            e.position = r.position;
+            e.attr.health = r.health;
+            e.attr.maxHealth = r.maxHealth;
+            e.thinkIn = rng_.range(0, CombatTuning::ThinkTicks - 1);
+            enemies_.push_back(std::move(e));
+        }
+        // By id, as they were (snapshots list them in this order).
+        std::sort(enemies_.begin() + static_cast<std::ptrdiff_t>(first), enemies_.end(), [](const Enemy<S>& a, const Enemy<S>& b) { return a.id < b.id; });
+        m = RegionMemory<S>{};
+    }
+
+    Enemy<S> makeEnemy(uint16_t id, int character, int region, int itemLevel) const {
         const CharacterStats& stats = data_.characters()[static_cast<size_t>(character)];
-        const Region& r = world_.region(region);
-        if (!force && !r.circleFree(at, stats.radius())) return 0; // "don't spawn if colliding"
         Enemy<S> e;
-        e.id = nextId();
+        e.id = id;
         e.character = character;
         e.region = static_cast<uint8_t>(region);
         e.boss = stats.behavior == "Boss";
-        e.summoned = summoned;
-        e.summoner = summoner;
         e.itemLevel = itemLevel;
         e.radius = stats.radius();
+        return e;
+    }
+
+    uint16_t spawnArchetype(int character, int region, Point at, Num healthMultiplier, int itemLevel, bool summoned, uint16_t summoner, bool force) {
+        if (character < 0 || region < 0 || region >= world_.regionCount() || !world_.region(region).loaded) return 0;
+        const CharacterStats& stats = data_.characters()[static_cast<size_t>(character)];
+        const Region& r = world_.region(region);
+        if (!force && !r.circleFree(at, stats.radius())) return 0; // "don't spawn if colliding"
+        Enemy<S> e = makeEnemy(nextId(), character, region, itemLevel);
+        e.summoned = summoned;
+        e.summoner = summoner;
         e.position = M::toVec(at);
         e.attr.maxHealth = toScalar<S>(stats.maxHealth) * toScalar<S>(healthMultiplier);
         e.attr.health = e.attr.maxHealth;
@@ -1647,7 +1738,9 @@ private:
     }
 
     const GameData& data_;
+    RegionLoading loading_;
     World world_;
+    std::vector<RegionMemory<S>> memory_; // [region]; empty while it is loaded
     Random rng_;
     Random lootRng_{0x10075EEDULL};
     items::UidSource uids_;

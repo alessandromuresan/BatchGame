@@ -84,17 +84,51 @@ int Region::clearDistance(Point from, int dirX1024, int dirY1024, int radius, in
     return maxDistance;
 }
 
-World::World(const GameData& data, uint32_t seed) : data_(data), seed_(seed) {
-    createLayout();
-    for (Region& r : regions_) {
-        buildCollision(r);
-        r.indexBlockers();
-        buildNav(r);
-    }
+World::World(const GameData& data, uint32_t seed, RegionLoading loading) : data_(data), seed_(seed) {
+    createLayout(loading);
+    if (loading == RegionLoading::All)
+        for (Region& r : regions_) {
+            buildCollision(r);
+            buildNav(r);
+            r.loaded = true;
+        }
     createPortals();
 }
 
-void World::createLayout() {
+void World::load(int index) {
+    Region& r = regions_[static_cast<size_t>(index)];
+    if (r.loaded) return;
+    if (r.kind != RegionKind::Hub) r.layout = generate(r);
+    buildCollision(r);
+    buildNav(r);
+    r.loaded = true;
+}
+
+void World::unload(int index) {
+    Region& r = regions_[static_cast<size_t>(index)];
+    freeLayout(r.layout);
+    r.blockers = std::vector<Circle>();
+    r.blockerBuckets = std::vector<std::vector<int>>();
+    r.bucketColumns = r.bucketRows = 0;
+    r.nav = bg::OccupancyGrid();
+    r.loaded = false;
+}
+
+/// Frees the big lists; the start, entrances and boss room stay.
+void World::freeLayout(AreaLayout& layout) {
+    layout.grid = AreaGrid();
+    layout.props = std::vector<Prop>();
+    layout.torches = std::vector<Point>();
+    layout.enemySpawns = std::vector<Point>();
+}
+
+AreaLayout World::generate(const Region& r) const {
+    const LevelDef& level = data_.levels()[static_cast<size_t>(r.levelIndex)];
+    if (r.kind == RegionKind::Outdoor) return generateOutdoor(r.seed, level.outdoorCells, level.dungeonCount, {level.groupSpacing, level.outdoorFill});
+    return generateDungeon(r.seed, level.dungeonRooms, {level.groupSpacing, level.dungeonFill});
+}
+
+void World::createLayout(RegionLoading loading) {
     auto regionSeed = [this](int index) { return mixSeed(seed_, static_cast<uint32_t>(index * 7919 + 13)); };
 
     {
@@ -106,6 +140,9 @@ void World::createLayout() {
         hub.theme = data_.hub().theme;
         hub.origin = {-HubSize / 2, -HubSize / 2};
         hub.width = hub.height = HubSize;
+        hub.ring = true;
+        hub.ringCenter = {HubSize / 2, HubSize / 2};
+        hub.ringRadius = 3200 - 60; // the ring wall's inner face
         hub.arrival = hubLocal(0, -700);
         regions_.push_back(std::move(hub));
     }
@@ -123,11 +160,12 @@ void World::createLayout() {
         outdoor.displayName = level.displayName;
         outdoor.theme = level.outdoor;
         outdoor.origin = {x, 0};
-        outdoor.layout = generateOutdoor(outdoor.seed, level.outdoorCells, level.dungeonCount, {level.groupSpacing, level.outdoorFill});
+        outdoor.layout = generate(outdoor);
         outdoor.width = outdoor.height = outdoor.layout.size();
         const Point start = outdoor.layout.cellCenter(outdoor.layout.start);
         outdoor.arrival = {start.x + ArrivalOffset, start.y};
         const int entrances = static_cast<int>(outdoor.layout.entrances.size());
+        if (loading == RegionLoading::OnDemand) freeLayout(outdoor.layout); // one at a time: never all in memory
         regions_.push_back(std::move(outdoor));
 
         for (int d = 0; d < entrances; d++) {
@@ -140,10 +178,11 @@ void World::createLayout() {
             dungeon.displayName = level.dungeonName + " - Level " + std::to_string(d + 1);
             dungeon.theme = level.dungeon;
             dungeon.origin = {x, (d + 1) * RegionSpacing};
-            dungeon.layout = generateDungeon(dungeon.seed, level.dungeonRooms, {level.groupSpacing, level.dungeonFill});
+            dungeon.layout = generate(dungeon);
             dungeon.width = dungeon.height = dungeon.layout.size();
             const Point dstart = dungeon.layout.cellCenter(dungeon.layout.start);
             dungeon.arrival = {dstart.x + ArrivalOffset * 8 / 10, dstart.y};
+            if (loading == RegionLoading::OnDemand) freeLayout(dungeon.layout);
             regions_.push_back(std::move(dungeon));
         }
     }
@@ -151,9 +190,6 @@ void World::createLayout() {
 
 void World::buildCollision(Region& r) {
     if (r.kind == RegionKind::Hub) {
-        r.ring = true;
-        r.ringCenter = {HubSize / 2, HubSize / 2};
-        r.ringRadius = 3200 - 60; // the ring wall's inner face
         // Sanctuary posts: 24 short andesite posts around the sun.
         for (int i = 0; i < 24; i++) {
             const Point off = polar(1150, 360000 * i / 24);
@@ -164,11 +200,12 @@ void World::buildCollision(Region& r) {
             const CharacterStats* c = data_.findCharacter(npc.character);
             r.blockers.push_back({hubLocal(static_cast<int>(roundNum(npc.position.x)), static_cast<int>(roundNum(npc.position.y))), c != nullptr ? c->radius() : 30});
         }
-        return;
+    } else {
+        for (const Prop& p : r.layout.props)
+            if (propBlocks(p.kind)) r.blockers.push_back({p.position, propRadius(p)});
+        for (const Point t : r.layout.torches) r.blockers.push_back({t, 10});
     }
-    for (const Prop& p : r.layout.props)
-        if (propBlocks(p.kind)) r.blockers.push_back({p.position, propRadius(p)});
-    for (const Point t : r.layout.torches) r.blockers.push_back({t, 10});
+    r.indexBlockers();
 }
 
 void Region::indexBlockers() {
@@ -318,6 +355,7 @@ uint64_t World::hash() const {
         }
     };
     for (const Region& r : regions_) {
+        BG_ASSERT(r.loaded, "hashing a world that is not fully loaded");
         add(r.width);
         add(r.arrival.x);
         add(r.arrival.y);

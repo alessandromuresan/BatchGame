@@ -1,6 +1,7 @@
 #pragma once
 // A solo game without a server: the simulation runs right here and is called directly. No
-// packets, no prediction, no second copy of the world. The journal still works: everything
+// packets, no prediction, no second copy of the world, and only the region the hero is in is
+// loaded. The journal still works: everything
 // that comes from outside (input, time, the saved character) arrives through the ledger.
 #include <functional>
 #include <span>
@@ -20,7 +21,10 @@ class LocalGame final : public GameState<S>, private bg::IMessageSender {
 public:
     static constexpr int PlayerId = 0;
 
-    LocalGame(const GameData& data, uint32_t worldSeed) : GameState<S>(data), simulation_(data, worldSeed) { simulation_.bindMessages(*this); }
+    LocalGame(const GameData& data, uint32_t worldSeed, RegionLoading loading = RegionLoading::OnDemand)
+        : GameState<S>(data), simulation_(data, worldSeed, loading) {
+        simulation_.bindMessages(*this);
+    }
 
     /// Setup (start region, spawns) goes here, before the first frame.
     GameSimulation<S>& simulation() { return simulation_; }
@@ -51,9 +55,12 @@ public:
             const int tick = ticker_.next();
             const bg::PlayerInput<HeroCommand> input[] = {{PlayerId, simulation_.sanitize(mapper.build(tick))}};
             simulation_.tick(tick, input);
+            const uint8_t travelSeq = local_.travelSeq;
             local_ = simulation_.heroState(PlayerId).motion;
+            // Elsewhere now: nobody may see the old region's enemies around the hero.
+            if (local_.travelSeq != travelSeq) takeSnapshot();
         }
-        // As often as a server would send one: the view blends between the last two.
+        // Otherwise as often as a server would send one: the view blends between the last two.
         if (this->latest() == nullptr || currentTick() - snapshotTick_ >= Config::SnapshotIntervalTicks) takeSnapshot();
     }
 
