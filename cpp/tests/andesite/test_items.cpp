@@ -149,6 +149,11 @@ TEST_CASE("progression: the experience curve") {
         CHECK(step >= previous);
         previous = step;
     }
+    // The whole curve for the shipped tuning, round(100 * n^1.5) summed: saves depend on it.
+    const std::vector<int64_t> expected = {
+        0,     0,     100,   383,   903,   1703,  2821,  4291,   6143,   8406,   11106,  14268,  17916,  22073,  26760,  31998,
+        37807, 44207, 51216, 58853, 67135, 76079, 85702, 96021,  107051, 118809, 131309, 144566, 158596, 173412, 189029, 205461};
+    CHECK(p.xpTable == expected);
     CHECK(p.xpToReach(p.maxLevel) < INT32_MAX);
     for (const SkillDef& skill : p.skills) CHECK(atest::gameData().findAbility(skill.ability) != nullptr);
 }

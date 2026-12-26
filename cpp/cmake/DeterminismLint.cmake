@@ -43,6 +43,7 @@ set(files
   andesite/include/andesite/wire.hpp
   andesite/include/andesite/world.hpp
   andesite/src/area_gen.cpp
+  andesite/src/data.cpp
   andesite/src/world.cpp
 )
 

@@ -1,10 +1,11 @@
 #include "andesite/data.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+
+#include "bg/fixed.hpp"
 
 namespace andesite {
 
@@ -283,17 +284,36 @@ struct DataLoader {
         return p;
     }
 
+    /// n ^ (num / den) in Q24. The whole part is repeated multiplication; each binary digit of
+    /// the fraction is one more square root (n^0.5, n^0.25, ...).
+    static int64_t powQ24(int64_t n, int64_t num, int64_t den) {
+        int64_t whole = 1;
+        for (int64_t i = 0; i < num / den; i++) whole *= n;
+        int64_t rest = num % den;
+        uint64_t root = static_cast<uint64_t>(n) << 24;
+        int64_t fraction = int64_t{1} << 24;
+        for (int digit = 0; digit < 16 && rest != 0; digit++) {
+            root = bg::isqrt64(root << 24);
+            rest *= 2;
+            if (rest >= den) {
+                rest -= den;
+                fraction = (fraction * static_cast<int64_t>(root)) >> 24;
+            }
+        }
+        return whole * fraction;
+    }
+
     /// XpBase * N ^ XpExponent, rounded, summed (as the original). Computed once at load, in
-    /// double precision like the UE version; every machine gets the same integer table, and
-    /// the simulation only ever reads the integers.
+    /// integers only, so every machine gets the same table.
     static void buildXpTable(ProgressionDef& p) {
+        const Num base = p.xpBase, exponent = p.xpExponent;
+        if (exponent.num < 0 || exponent.num > int64_t{4} * exponent.den) throw std::runtime_error("XpExponent must be between 0 and 4");
         p.xpTable.assign(static_cast<size_t>(std::max(p.maxLevel, 1) + 2), 0);
-        const double base = static_cast<double>(p.xpBase.num) / static_cast<double>(p.xpBase.den);
-        const double exponent = static_cast<double>(p.xpExponent.num) / static_cast<double>(p.xpExponent.den);
+        const int64_t one = int64_t{base.den} << 24;
         int64_t total = 0;
         for (size_t n = 1; n < p.xpTable.size(); n++) {
             p.xpTable[n] = total;
-            total += static_cast<int64_t>(std::llround(base * std::pow(static_cast<double>(n), exponent)));
+            total += (base.num * powQ24(static_cast<int64_t>(n), exponent.num, exponent.den) + one / 2) / one;
         }
     }
 
