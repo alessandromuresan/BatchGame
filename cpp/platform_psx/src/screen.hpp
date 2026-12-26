@@ -43,6 +43,11 @@ public:
     void blended(const gte::ScreenPoint (&at)[3], const uint32_t (&color)[3], int depth);
     static constexpr int Ground = 0xFFFF; // under everything
     static constexpr int OnGround = 0xFFFE;
+    static constexpr int GlowOnGround = 0xFFFD; // over what lies on the ground, under what stands on it
+
+    /// Light: these add their colours to what is behind them (black adds nothing). Zigzag as above.
+    void glow(const gte::ScreenPoint (&at)[4], const uint32_t (&color)[4], int depth);
+    void glowLine(const gte::ScreenPoint& a, const gte::ScreenPoint& b, uint32_t colorA, uint32_t colorB, int depth);
 
     /// A box standing at `bottom`: half sizes along its own axes, `dirX/dirY` = its x axis (4096 = 1).
     void box(int x, int y, int bottom, int halfX, int halfY, int height, Rgb color, int dirX = 4096, int dirY = 0);
@@ -65,10 +70,13 @@ private:
     };
 
     static int slotOf(int depth) {
-        if (depth >= OnGround) return Depths - (depth == Ground ? 1 : 2);
-        return depth / 4 < Depths - 3 ? depth / 4 : Depths - 3;
+        if (depth >= GlowOnGround) return Depths - 1 - (Ground - depth);
+        const int slot = depth / 4;
+        return slot < 1 ? 1 : slot < Depths - 4 ? slot : Depths - 4;
     }
     static bool outside(const gte::ScreenPoint& a, const gte::ScreenPoint& b, const gte::ScreenPoint& c, const gte::ScreenPoint& d);
+    /// Puts a primitive of `words` words (after its link) into the ordering table.
+    void link(uint32_t* primitive, unsigned words, int depth);
     void quad(const gte::ScreenPoint& a, const gte::ScreenPoint& b, const gte::ScreenPoint& c, const gte::ScreenPoint& d, Rgb color, int slot);
     template <class P>
     P* allocate() {

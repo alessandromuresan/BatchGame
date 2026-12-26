@@ -19,7 +19,7 @@ option(ANDESITE_TOUR "Play by itself, tour every region and log the timings to t
 
 set(CPP ${CMAKE_CURRENT_SOURCE_DIR}/..)
 psn00bsdk_add_executable(andesite GPREL
-  src/main.cpp src/characters.cpp src/runtime.cpp src/scenery.cpp src/screen.cpp src/data.s
+  src/main.cpp src/characters.cpp src/effects.cpp src/runtime.cpp src/scenery.cpp src/screen.cpp src/data.s
   ${CPP}/engine/src/error.cpp ${CPP}/engine/src/grid.cpp ${CPP}/engine/src/json.cpp
   ${CPP}/andesite/src/data.cpp ${CPP}/andesite/src/area_gen.cpp ${CPP}/andesite/src/world.cpp)
 target_include_directories(andesite BEFORE PRIVATE std)

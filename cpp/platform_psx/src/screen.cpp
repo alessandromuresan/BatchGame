@@ -5,6 +5,8 @@ namespace psx {
 namespace {
 
 /// Video memory right of the two frames: the textures' page and, below it, their colours.
+/// How the GPU mixes what is half-transparent. It goes by the last textured primitive: the floor's.
+constexpr int Additive = 1;
 constexpr int PageX = 640, PageY = 0, ColorsX = 640, ColorsY = 256;
 
 /// 1 KB of memory inside the CPU: as fast as a register, almost.
@@ -26,6 +28,7 @@ void Screen::open() {
         SetDefDrawEnv(&b.draw, 0, i == 0 ? Height : 0, Width, Height);
         setRGB0(&b.draw, 8, 8, 16);
         b.draw.isbg = 1;
+        b.draw.tpage = getTPage(0, Additive, PageX, PageY);
         b.draw.dtd = 1; // dithered: 15-bit colour shows its steps
     }
     FntLoad(960, 0);
@@ -66,6 +69,12 @@ bool Screen::outside(const gte::ScreenPoint& a, const gte::ScreenPoint& b, const
            (a.x >= Width && b.x >= Width && c.x >= Width && d.x >= Width) || (a.y >= Height && b.y >= Height && c.y >= Height && d.y >= Height);
 }
 
+void Screen::link(uint32_t* primitive, unsigned words, int depth) {
+    uint32_t& slot = buffers_[current_].order[slotOf(depth)];
+    primitive[0] = (slot & 0xFFFFFF) | words << 24;
+    slot = (slot & 0xFF000000) | (reinterpret_cast<uint32_t>(primitive) & 0xFFFFFF);
+}
+
 void Screen::textured(const Corner& a, const Corner& b, const Corner& c, const Corner& d, int depth) {
     if (outside(a.at, b.at, c.at, d.at)) return;
     POLY_GT4* p = allocate<POLY_GT4>();
@@ -79,16 +88,14 @@ void Screen::textured(const Corner& a, const Corner& b, const Corner& c, const C
     w[3] = texel(a) | static_cast<uint32_t>(getClut(ColorsX, ColorsY)) << 16;
     w[4] = b.color;
     w[5] = at(b);
-    w[6] = texel(b) | static_cast<uint32_t>(getTPage(0, 0, PageX, PageY)) << 16;
+    w[6] = texel(b) | static_cast<uint32_t>(getTPage(0, Additive, PageX, PageY)) << 16;
     w[7] = c.color;
     w[8] = at(c);
     w[9] = texel(c);
     w[10] = d.color;
     w[11] = at(d);
     w[12] = texel(d);
-    uint32_t& slot = buffers_[current_].order[slotOf(depth)];
-    w[0] = (slot & 0xFFFFFF) | 12u << 24;
-    slot = (slot & 0xFF000000) | (reinterpret_cast<uint32_t>(w) & 0xFFFFFF);
+    link(w, 12, depth);
 }
 
 void Screen::blended(const gte::ScreenPoint (&at)[3], const uint32_t (&color)[3], int depth) {
@@ -99,9 +106,31 @@ void Screen::blended(const gte::ScreenPoint (&at)[3], const uint32_t (&color)[3]
         w[1 + 2 * i] = color[i] | (i == 0 ? 0x30000000 : 0);
         w[2 + 2 * i] = *reinterpret_cast<const uint32_t*>(&at[i]);
     }
-    uint32_t& slot = buffers_[current_].order[slotOf(depth)];
-    w[0] = (slot & 0xFFFFFF) | 6u << 24;
-    slot = (slot & 0xFF000000) | (reinterpret_cast<uint32_t>(w) & 0xFFFFFF);
+    link(w, 6, depth);
+}
+
+void Screen::glow(const gte::ScreenPoint (&at)[4], const uint32_t (&color)[4], int depth) {
+    if (outside(at[0], at[1], at[2], at[3])) return;
+    POLY_G4* p = allocate<POLY_G4>();
+    if (p == nullptr) return;
+    auto* w = reinterpret_cast<uint32_t*>(p);
+    for (int i = 0; i < 4; i++) {
+        w[1 + 2 * i] = color[i] | (i == 0 ? 0x3A000000 : 0);
+        w[2 + 2 * i] = *reinterpret_cast<const uint32_t*>(&at[i]);
+    }
+    link(w, 8, depth);
+}
+
+void Screen::glowLine(const gte::ScreenPoint& a, const gte::ScreenPoint& b, uint32_t colorA, uint32_t colorB, int depth) {
+    if (outside(a, b, a, b)) return;
+    LINE_G2* p = allocate<LINE_G2>();
+    if (p == nullptr) return;
+    auto* w = reinterpret_cast<uint32_t*>(p);
+    w[1] = colorA | 0x52000000;
+    w[2] = *reinterpret_cast<const uint32_t*>(&a);
+    w[3] = colorB;
+    w[4] = *reinterpret_cast<const uint32_t*>(&b);
+    link(w, 4, depth);
 }
 
 void Screen::quad(const gte::ScreenPoint& a, const gte::ScreenPoint& b, const gte::ScreenPoint& c, const gte::ScreenPoint& d, Rgb color, int slot) {

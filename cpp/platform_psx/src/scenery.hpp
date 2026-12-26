@@ -20,6 +20,10 @@ public:
     /// Each frame: begin, every portal, draw. `center`: the hero, whom the camera looks at. `time` in ticks.
     void begin(const andesite::Region& region, andesite::Point center, uint32_t time);
     void addPortal(andesite::Point at, const andesite::Color& color, bool sealed);
+    /// A light that comes and goes, such as a spell's. `strength`: 4096 = the colour as it is.
+    void addLight(andesite::Point at, Rgb color, int strength, int radius) {
+        addLamp(at, {color.r * strength >> 8, color.g * strength >> 8, color.b * strength >> 8}, radius);
+    }
     /// Takes the GTE's camera and lights over.
     void draw(Screen& screen);
 

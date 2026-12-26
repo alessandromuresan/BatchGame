@@ -158,6 +158,9 @@ three seconds in every region, and logs the timings to the debug console.
   shapes. `src/scenery.cpp` draws them, tinted with each region's theme. Floors and walls are tiles of
   500 uu, lit at their corners by the hero's light, the torches and the portals. As the camera looks
   one way only, the two walls nearest to it are left out: they would hide the hero.
+- **Effects.** `src/effects.cpp` draws projectiles, spells, impacts and the boss's charge warning as light:
+  untextured primitives that the GPU adds to what is behind them. Kinds, sizes and timing are the PC's;
+  the charge lane also fills up to show how much time is left.
 - The disc runs at 60 frames a second, or at a steady 30 (two ticks each) when a frame needs longer.
 - The tuning JSON is embedded in the executable; `GameData::parse` reads it without a file system.
 

@@ -19,6 +19,7 @@
 #include "camera.hpp"
 #include "characters.hpp"
 #include "directions.hpp"
+#include "effects.hpp"
 #include "runtime.hpp"
 #include "scenery.hpp"
 #include "screen.hpp"
@@ -145,6 +146,9 @@ public:
     void load(const GameData& data) {
         characters_.load(data_models_begin, data);
         scenery_.load(data_scenery_begin);
+        // Worked out once: it takes square roots.
+        for (const AbilityStats& a : data.abilities()) abilityColors_.push_back(psx::toRgb(a.projectileColor));
+        for (const CharacterStats& c : data.characters()) characterColors_.push_back(psx::toRgb(c.projectileColor));
     }
 
     /// `ticks`: how many the simulation ran since the last frame.
@@ -159,6 +163,9 @@ public:
             if (p.region == region.index) scenery_.addPortal(p.position, p.sealed ? Color{} : p.color, p.sealed);
         for (const TownPortal& p : sim.townPortals())
             if (p.region == region.index) scenery_.addPortal(p.position, {{10, 100}, {40, 100}, {120, 100}, {1, 1}}, false);
+        for (const Effect& e : sim.effects())
+            if (e.region == region.index && e.kind == EffectKind::Burst)
+                scenery_.addLight({e.x / 16, e.y / 16}, abilityColor(e.ability), 5000 * (e.life - e.age) / std::max(1, e.life), e.radius * 2);
         scenery_.draw(screen);
 
         psx::setWorldCamera();
@@ -167,14 +174,16 @@ public:
         if (region.kind == RegionKind::Hub)
             for (const Npc& n : sim.npcs()) npcs_.push_back(&n);
 
-        for (const Effect& e : sim.effects()) {
-            if (e.region != region.index || e.kind == EffectKind::Telegraph) continue;
-            const Point at{e.x / 16, e.y / 16};
-            const int radius = std::max(20, e.radius * std::min(e.age + 1, 10) / 10);
-            put(screen, at, radius, 6, {90, 130, 220});
+        for (const Effect& e : sim.effects())
+            if (e.region == region.index) effect(screen, e);
+        for (const Projectile<S>& p : sim.projectiles()) {
+            const Point at = Motion<S>::toPoint(p.position);
+            if (p.region != region.index || !visible(at)) continue;
+            // The caster's own colour wins, as on the PC.
+            Rgb color = p.character >= 0 ? characterColors_[static_cast<size_t>(p.character)] : Rgb{};
+            if (color.r == 0 && color.g == 0 && color.b == 0) color = abilityColor(p.ability);
+            psx::effects::bolt(screen, at.x - center_.x, at.y - center_.y, O::floorToInt(O::mulInt(p.velocity.x, 6)), O::floorToInt(O::mulInt(p.velocity.y, 6)), color, time_ + p.id);
         }
-        for (const Projectile<S>& p : sim.projectiles())
-            if (p.region == region.index) put(screen, Motion<S>::toPoint(p.position), 16, 32, {255, 150, 40}, 90);
 
         // Characters last: drawing them takes the camera over.
         characters_.beginFrame(ticks);
@@ -194,8 +203,18 @@ public:
 
 private:
     bool visible(Point p) const { return psx::Scenery::visible(p.x - center_.x, p.y - center_.y, 100); }
-    void put(psx::Screen& screen, Point p, int half, int height, Rgb color, int bottom = 0) const {
-        if (visible(p)) screen.box(p.x - center_.x, p.y - center_.y, bottom, half, half, height, color);
+    Rgb abilityColor(int ability) const {
+        return ability >= 0 && ability < static_cast<int>(abilityColors_.size()) ? abilityColors_[static_cast<size_t>(ability)] : Rgb{255, 160, 80};
+    }
+    void effect(psx::Screen& screen, const Effect& e) const {
+        const int x = e.x / 16 - center_.x, y = e.y / 16 - center_.y, age = std::min(4096, e.age * 4096 / std::max(1, e.life));
+        if (e.kind == EffectKind::Telegraph) { // may start off the screen
+            psx::effects::lane(screen, x, y, e.dirX * 4, e.dirY * 4, e.length, e.radius, age);
+            return;
+        }
+        if (!psx::Scenery::visible(x, y, e.radius + 100)) return;
+        if (e.kind == EffectKind::Burst) psx::effects::burst(screen, x, y, e.radius, age, abilityColor(e.ability));
+        else psx::effects::impact(screen, x, y, e.radius, age, abilityColor(e.ability), e.id);
     }
     struct Who {
         int key, character;
@@ -228,6 +247,7 @@ private:
     psx::Scenery scenery_;
     psx::Characters characters_;
     std::vector<const Npc*> npcs_;
+    std::vector<Rgb> abilityColors_, characterColors_;
 };
 
 /// Average and worst over the last second.
