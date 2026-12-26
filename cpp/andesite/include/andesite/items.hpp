@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "andesite/data.hpp"
+#include "bg/fixed_vector.hpp"
 #include "andesite/random.hpp"
 #include "andesite/wire.hpp"
 
@@ -25,6 +26,9 @@ struct StatLine {
     friend bool operator==(const StatLine&, const StatLine&) = default;
 };
 
+/// Rolled affixes of the same stat merge, so an item has its implicit lines plus one per stat.
+using StatLines = bg::FixedVector<StatLine, DataLimits::ImplicitStats + static_cast<size_t>(ItemStat::Count)>;
+
 /// One rolled item. `uid` is unique per server session; 0 = no item (an empty slot).
 struct Item {
     uint32_t uid = 0;
@@ -35,7 +39,7 @@ struct Item {
     uint8_t level = 1;
     int32_t quantity = 0; // gold piles: the amount
     std::string name;
-    std::vector<StatLine> stats;
+    StatLines stats;
 
     bool valid() const { return uid != 0; }
     /// Sum of every line (implicit + affixes) for that stat.
@@ -73,7 +77,13 @@ struct ItemTuning {
     static constexpr int PickupSlack = 150;    // server-side range slack for pickups
     static constexpr int TradeSlack = 400;     // and for trading with a vendor
     static constexpr int PotionPeriodTicks = 15; // 0.25 s
+    static constexpr size_t MaxDrinking = 32;    // potions working at once; more are refused
 };
+
+using Bag = bg::FixedVector<Item, DataLimits::BagSize>;
+using Belt = bg::FixedVector<BeltSlot, ItemTuning::MaxBeltSlots>;
+/// The rolled items plus as many sold back by heroes.
+using Stock = bg::FixedVector<Item, 2 * DataLimits::StockCount>;
 
 const char* slotName(int slot);
 
@@ -163,10 +173,11 @@ inline Item roll(const GameData& data, int level, Random& rng, UidSource& uids, 
     // Affixes: at most half (rounded up) of the rarity's maximum on each side, no affix twice.
     const int count = rarity != nullptr ? rng.range(rarity->minAffixes, std::max(rarity->minAffixes, rarity->maxAffixes)) : 0;
     const int maxPerSide = rarity != nullptr ? std::max(1, (rarity->maxAffixes + 1) / 2) : 0;
-    std::array<std::vector<const AffixDef*>, 2> candidates; // 0 = prefixes, 1 = suffixes
+    using AffixList = bg::FixedVector<const AffixDef*, DataLimits::Affixes>;
+    std::array<AffixList, 2> candidates; // 0 = prefixes, 1 = suffixes
     for (const AffixDef& a : d.affixes)
         if (a.types.empty() || std::find(a.types.begin(), a.types.end(), base.type) != a.types.end()) candidates[a.prefix ? 0 : 1].push_back(&a);
-    std::array<std::vector<const AffixDef*>, 2> chosen;
+    std::array<AffixList, 2> chosen;
     for (int i = 0; i < count; i++) {
         const bool canPrefix = static_cast<int>(chosen[0].size()) < maxPerSide && !candidates[0].empty();
         const bool canSuffix = static_cast<int>(chosen[1].size()) < maxPerSide && !candidates[1].empty();
@@ -318,9 +329,9 @@ inline int equipSlot(const GameData& data, const Item& item) {
 /// A hero's bag, equipment, belt and gold. Survives death and respawn. Every change bumps
 /// `version` (the client saves its character when it changes).
 struct Inventory {
-    std::vector<Item> bag;
+    Bag bag;
     std::array<Item, ItemTuning::NumEquipSlots> equipped{};
-    std::vector<BeltSlot> belt;
+    Belt belt;
     int gold = 0;
     uint32_t version = 0;
 
@@ -457,7 +468,7 @@ struct Progression {
     int statPoints = 0;
     int skillPoints = 0;
     std::array<int, NumHeroStats> stats{};
-    std::vector<int> defeatedBosses; // GameData::characters() indices
+    bg::FixedVector<int, DataLimits::Bosses> defeatedBosses; // GameData::characters() indices
     uint32_t version = 0;
 
     int stat(HeroStat s) const { return stats[static_cast<size_t>(s)]; }
@@ -526,8 +537,9 @@ inline bool readItem(Reader& r, Item& item) {
     item.level = r.u8();
     item.quantity = static_cast<int32_t>(r.u32());
     item.name = r.str();
-    const int lines = r.u8();
-    for (int i = 0; i < lines && r.ok(); i++) {
+    const size_t lines = r.u8();
+    if (lines > StatLines::capacity()) return false;
+    for (size_t i = 0; i < lines && r.ok(); i++) {
         const uint8_t s = r.u8();
         StatLine line;
         line.stat = static_cast<ItemStat>(s & 0x7F);

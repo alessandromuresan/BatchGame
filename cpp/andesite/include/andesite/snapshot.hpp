@@ -63,11 +63,11 @@ struct SnapshotSelf {
     uint16_t damageBonus = 0; // flat damage added to every damaging ability
     uint16_t armor = 0;
     bool gameComplete = false; // every required boss slain
-    std::vector<uint8_t> defeatedBosses; // character indices (the save keeps them)
+    bg::FixedVector<uint8_t, DataLimits::Bosses> defeatedBosses; // character indices (the save keeps them)
     // Items (owner only, like the original's COND_OwnerOnly bag).
-    std::vector<Item> bag;
+    Bag bag;
     std::array<Item, ItemTuning::NumEquipSlots> equipped{};
-    std::vector<BeltSlot> belt;
+    Belt belt;
     uint32_t gold = 0;
 };
 
@@ -84,7 +84,7 @@ struct SnapshotNpc {
     uint8_t npc = 0; // GameData::npcs() index
     Action action = Action::None;
     uint8_t actionSeq = 0;
-    std::vector<Item> stock;
+    Stock stock;
 };
 
 struct SnapshotEnemy {
@@ -254,6 +254,15 @@ inline size_t writeSnapshot(const Snapshot& s, std::span<uint8_t> dest) {
     return w.ok() ? w.size() : 0;
 }
 
+/// Sizes a list for the count that follows in the message; false if it cannot hold that many.
+template <class List>
+bool resizeFor(Reader& r, List& list) {
+    const size_t count = r.u8();
+    if (count > List::capacity()) return false;
+    list.resize(count);
+    return true;
+}
+
 inline bool readSnapshot(std::span<const uint8_t> src, Snapshot& out) {
     Reader r(src);
     if (r.u8() != GameVersion) return false;
@@ -296,17 +305,17 @@ inline bool readSnapshot(std::span<const uint8_t> src, Snapshot& out) {
     out.self.damageBonus = r.u16();
     out.self.armor = r.u16();
     out.self.gameComplete = r.u8() != 0;
-    out.self.defeatedBosses.resize(r.u8());
+    if (!resizeFor(r, out.self.defeatedBosses)) return false;
     for (uint8_t& b : out.self.defeatedBosses) b = r.u8();
     out.self.gold = r.u32();
-    out.self.belt.resize(std::min<size_t>(r.u8(), ItemTuning::MaxBeltSlots));
+    if (!resizeFor(r, out.self.belt)) return false;
     for (BeltSlot& b : out.self.belt) {
         b.potion = r.i16();
         b.count = r.u8();
     }
     for (Item& item : out.self.equipped)
         if (!readItem(r, item)) return false;
-    out.self.bag.resize(r.u8());
+    if (!resizeFor(r, out.self.bag)) return false;
     for (Item& item : out.self.bag)
         if (!readItem(r, item)) return false;
 
@@ -371,7 +380,7 @@ inline bool readSnapshot(std::span<const uint8_t> src, Snapshot& out) {
         n.npc = r.u8();
         n.action = static_cast<Action>(r.u8());
         n.actionSeq = r.u8();
-        n.stock.resize(r.u8());
+        if (!resizeFor(r, n.stock)) return false;
         for (Item& item : n.stock)
             if (!readItem(r, item)) return false;
     }

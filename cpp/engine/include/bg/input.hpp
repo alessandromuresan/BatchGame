@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
-#include <stdexcept>
 
+#include "bg/error.hpp"
 #include "bg/ledger.hpp"
 
 namespace bg {
@@ -41,12 +41,12 @@ inline bool pushPointer(FrameEventBuffer& frame, uint32_t time, int32_t x, int32
 }
 
 inline KeyEvent asKey(const Event& e) {
-    if (e.type != EventType::Key) throw std::logic_error("Expected a Key event.");
+    BG_ASSERT(e.type == EventType::Key, "Expected a Key event.");
     return {static_cast<Key>(e.a), e.b != 0};
 }
 
 inline PointerEvent asPointer(const Event& e) {
-    if (e.type != EventType::PointerPosition) throw std::logic_error("Expected a PointerPosition event.");
+    BG_ASSERT(e.type == EventType::PointerPosition, "Expected a PointerPosition event.");
     return {e.a, e.b};
 }
 

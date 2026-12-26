@@ -1,11 +1,13 @@
-# Fails if engine or simulation code names a floating-point type, reads a clock, or uses
-# unseeded randomness. Presentation code (render.hpp, client_game.hpp, platforms) and the
+# Fails if engine or simulation code names a floating-point type, reads a clock, uses
+# unseeded randomness, or uses exceptions (see bg/error.hpp). Presentation code (render.hpp, client_game.hpp, platforms) and the
 # scalar definitions themselves (fixed.hpp) are deliberately not listed.
 #   cmake -DROOT=<cpp dir> -P DeterminismLint.cmake
 
 set(files
   engine/include/bg/bytes.hpp
   engine/include/bg/client.hpp
+  engine/include/bg/error.hpp
+  engine/include/bg/fixed_vector.hpp
   engine/include/bg/input.hpp
   engine/include/bg/ledger.hpp
   engine/include/bg/net.hpp
@@ -55,14 +57,22 @@ set(patterns
   "(steady_clock|system_clock|high_resolution_clock|random_device)"
 )
 
+# The journal reader (ledger.cpp) is a PC tool; a failed BG_ASSERT throws from error.cpp.
+set(exceptionPattern "(^|[^A-Za-z0-9_])(throw|try|catch)([^A-Za-z0-9_]|$)")
+set(mayThrow engine/src/ledger.cpp)
+
 set(failures "")
 foreach(file IN LISTS files)
+  set(filePatterns "${patterns}")
+  if(NOT file IN_LIST mayThrow)
+    list(APPEND filePatterns "${exceptionPattern}")
+  endif()
   file(STRINGS "${ROOT}/${file}" lines)
   set(number 0)
   foreach(line IN LISTS lines)
     math(EXPR number "${number} + 1")
     string(REGEX REPLACE "//.*$" "" code "${line}") # comments may talk about anything
-    foreach(pattern IN LISTS patterns)
+    foreach(pattern IN LISTS filePatterns)
       if(code MATCHES "${pattern}")
         list(APPEND failures "${file}:${number}: ${line}")
       endif()
@@ -72,7 +82,7 @@ endforeach()
 
 if(failures)
   list(JOIN failures "\n  " report)
-  message(FATAL_ERROR "Determinism lint failed. Simulation code must use the scalar template, the ledger's time and GameRng:\n  ${report}")
+  message(FATAL_ERROR "Determinism lint failed. Simulation code must use the scalar template, the ledger's time, GameRng and bg::Error:\n  ${report}")
 endif()
 list(LENGTH files count)
 message(STATUS "Determinism lint: ${count} files clean")

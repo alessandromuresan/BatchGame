@@ -5,7 +5,6 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
-#include <stdexcept>
 
 namespace bg::audio {
 
@@ -38,8 +37,8 @@ float sampleAt(std::span<const uint8_t> data, size_t at, int bits, bool isFloat)
 
 } // namespace
 
-Clip decodeWav(std::span<const uint8_t> b) {
-    if (b.size() < 12 || std::memcmp(b.data(), "RIFF", 4) != 0 || std::memcmp(b.data() + 8, "WAVE", 4) != 0) throw std::runtime_error("not a RIFF WAVE file");
+Error decodeWav(std::span<const uint8_t> b, Clip* result) {
+    if (b.size() < 12 || std::memcmp(b.data(), "RIFF", 4) != 0 || std::memcmp(b.data() + 8, "WAVE", 4) != 0) return Error::BadFormat;
     int format = 0, channels = 0, rate = 0, bits = 0;
     std::span<const uint8_t> data;
     for (size_t at = 12; at + 8 <= b.size();) {
@@ -59,15 +58,15 @@ Clip decodeWav(std::span<const uint8_t> b) {
     }
     const bool isFloat = format == 3;
     if ((format != 1 && format != 3) || channels < 1 || rate <= 0 || (bits != 8 && bits != 16 && bits != 24 && bits != 32) || (isFloat && bits != 32))
-        throw std::runtime_error("unsupported WAVE format");
-    if (data.empty()) throw std::runtime_error("WAVE file has no data");
-    Clip clip;
+        return Error::Unsupported;
+    if (data.empty()) return Error::BadFormat;
+    Clip& clip = *result;
     clip.sampleRate = rate;
     clip.channels = channels >= 2 ? 2 : 1;
     const size_t bytes = static_cast<size_t>(bits / 8);
     const size_t frameBytes = bytes * static_cast<size_t>(channels);
     const size_t frames = data.size() / frameBytes;
-    clip.samples.resize(frames * static_cast<size_t>(clip.channels));
+    clip.samples.assign(frames * static_cast<size_t>(clip.channels), 0.0f);
     for (size_t f = 0; f < frames; f++) {
         const size_t base = f * frameBytes;
         if (channels == 1) {
@@ -84,18 +83,14 @@ Clip decodeWav(std::span<const uint8_t> b) {
             clip.samples[f * 2 + 1] = right / std::max(1.0f, static_cast<float>(channels / 2));
         }
     }
-    return clip;
+    return Error::None;
 }
 
-Clip loadWavFile(const std::string& path) {
+Error loadWavFile(const std::string& path, Clip* result) {
     std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot open " + path);
+    if (!in) return Error::NotFound;
     const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    try {
-        return decodeWav(bytes);
-    } catch (const std::exception& e) {
-        throw std::runtime_error(path + ": " + e.what());
-    }
+    return decodeWav(bytes, result);
 }
 
 Mixer::Mixer(int outputRate, int maxVoices) : outputRate_(std::max(outputRate, 8000)), maxVoices_(std::max(maxVoices, 1)) {}

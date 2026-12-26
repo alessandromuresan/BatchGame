@@ -10,7 +10,8 @@
 #include <compare>
 #include <cstdint>
 #include <limits>
-#include <stdexcept>
+
+#include "bg/error.hpp"
 
 // Overflow checks are on in debug builds; define BG_FIXED_UNCHECKED to drop them.
 #if !defined(NDEBUG) && !defined(BG_FIXED_UNCHECKED)
@@ -26,7 +27,7 @@ namespace detail {
 constexpr int32_t narrow(int64_t value, const char* operation) {
     if constexpr (BG_FIXED_CHECKED != 0) {
         if (value > std::numeric_limits<int32_t>::max() || value < std::numeric_limits<int32_t>::min())
-            throw std::overflow_error(operation);
+            assertFailed(operation);
     }
     return static_cast<int32_t>(value);
 }
@@ -93,12 +94,12 @@ struct Fixed {
         return fromRaw(detail::narrow((int64_t{a.raw} * b.raw) >> Frac, "Fixed * overflow"));
     }
     friend constexpr Fixed operator/(Fixed a, Fixed b) {
-        if (b.raw == 0) throw std::domain_error("Fixed division by zero");
+        BG_ASSERT(b.raw != 0, "Fixed division by zero");
         return fromRaw(detail::narrow(int64_t{a.raw} * one / b.raw, "Fixed / overflow"));
     }
     friend constexpr Fixed operator*(Fixed a, int b) { return fromRaw(detail::narrow(int64_t{a.raw} * b, "Fixed * int overflow")); }
     friend constexpr Fixed operator/(Fixed a, int b) {
-        if (b == 0) throw std::domain_error("Fixed division by zero");
+        BG_ASSERT(b != 0, "Fixed division by zero");
         return fromRaw(a.raw / b);
     }
 

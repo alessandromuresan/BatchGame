@@ -112,7 +112,7 @@ struct HeroState {
         int periods = 0;
         int nextIn = 0;
     };
-    std::vector<Drink> drinking;
+    bg::FixedVector<Drink, ItemTuning::MaxDrinking> drinking;
     bool restored = false; // a save is applied at most once per join
 
     bool alive() const { return motion.connected && motion.alive; }
@@ -133,8 +133,8 @@ struct Npc {
     int radius = 30;
     Action action = Action::None;
     uint8_t actionSeq = 0;
-    std::vector<Item> stock;
-    std::vector<uint32_t> soldUids; // items sold back, oldest first
+    Stock stock;
+    bg::FixedVector<uint32_t, DataLimits::StockCount> soldUids; // items sold back, oldest first
     int restockIn = 0;
     bool vendor = false;
 };
@@ -1411,7 +1411,7 @@ private:
 
     void usePotion(int id, int slot) {
         HeroState<S>& h = hero(id);
-        if (!h.alive()) return;
+        if (!h.alive() || h.drinking.full()) return;
         const int potion = h.inv.takePotion(slot);
         if (potion < 0) return;
         const PotionDef& def = data_.items().potions[static_cast<size_t>(potion)];
@@ -1635,7 +1635,7 @@ private:
     items::UidSource uids_;
     std::vector<GroundItem> groundItems_;
     std::vector<Npc> npcs_;
-    std::vector<int> requiredBosses_;
+    bg::FixedVector<int, DataLimits::Bosses> requiredBosses_;
     S heroSpeed_{};
     int heroStatsIndex_ = 0;
     std::array<int, MaxHeroSlots> slotAbility_{};

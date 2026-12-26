@@ -65,7 +65,12 @@ in the simulation**. The tests also instantiate everything with `float`.
   runs identical sessions on both and compares them: movement within 1 px, identical kills,
   distinct state hashes.
 - `cmake/DeterminismLint.cmake` (a CTest test) fails the build if engine or simulation files mention
-  `float`, `double`, clocks or `rand`. It replaces the .NET banned-API analyzer.
+  `float`, `double`, clocks, `rand` or exceptions. It replaces the .NET banned-API analyzer.
+- **No exceptions in portable code** (it is meant to run on the PlayStation 1 too). Functions that can
+  fail return a `bg::Error` and fill a result the caller provides: `Error load(Input, Thing* result)`.
+  Bugs are `BG_ASSERT`s. The platform layers, the executables and the journal reader still throw.
+- `bg::FixedVector<T, N>` is a vector with inline storage and a fixed capacity. Items, bags, belts and
+  vendor stock use it; `DataLimits` has the capacities, and loading refuses tuning beyond them.
 - **3D.** The engine's `IRenderer` is a 3D renderer: upload meshes once (`bg::gfx::meshes` has box,
   cylinder and sphere), then draw them each frame with a model matrix, colour and emissive amount,
   under an orthographic or perspective `bg::gfx::Camera`, with depth testing and one directional light.

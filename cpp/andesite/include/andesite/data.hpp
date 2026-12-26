@@ -242,6 +242,15 @@ struct ProgressionDef {
     std::vector<int64_t> xpTable; // index = level
 };
 
+/// Capacities the simulation is compiled with; GameData::load refuses tuning beyond them.
+struct DataLimits {
+    static constexpr size_t BagSize = 64;
+    static constexpr size_t Affixes = 64;
+    static constexpr size_t ImplicitStats = 4; // per item base
+    static constexpr size_t StockCount = 32;   // rolled items a vendor keeps
+    static constexpr size_t Bosses = 16;
+};
+
 struct ItemsDef {
     int bagSize = 40;
     Num armorScale = num(100);
@@ -314,7 +323,8 @@ struct SoundsDef {
 class GameData {
 public:
     /// Loads every file in `directory` (andesite/data). Throws on missing files or bad JSON.
-    static GameData load(const std::string& directory);
+    /// Fills `result` from the JSON files in a directory. What is wrong is logged.
+    static bg::Error load(const std::string& directory, GameData* result);
 
     /// Built-in minimal data (tests that do not care about the real tuning).
     static GameData minimal();

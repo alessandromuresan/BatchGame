@@ -18,7 +18,7 @@ TEST_CASE("payload is readable during its frame and rejected after reset") {
 
     CHECK(copy(frame.payload(e)) == std::vector<uint8_t>{1, 2, 3});
     frame.reset();
-    CHECK_THROWS_AS(frame.payload(e), std::logic_error);
+    CHECK_THROWS_AS(frame.payload(e), bg::AssertionFailed);
 }
 
 TEST_CASE("the last slot is reserved for the tick") {

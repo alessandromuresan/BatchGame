@@ -59,13 +59,13 @@ TEST_CASE("world-scale squared distances do not overflow") {
 
 #if BG_FIXED_CHECKED
 TEST_CASE("overflow in the narrow type is caught, not wrapped (debug builds)") {
-    CHECK_THROWS_AS(Fixed12(960) * Fixed12(960), std::overflow_error);
-    CHECK_THROWS_AS(Fixed12(600000), std::overflow_error);
+    CHECK_THROWS_AS(Fixed12(960) * Fixed12(960), bg::AssertionFailed);
+    CHECK_THROWS_AS(Fixed12(600000), bg::AssertionFailed);
 }
 #endif
 
 TEST_CASE("division by zero is an error, and normalizeOr avoids it") {
-    CHECK_THROWS_AS(Fixed12(1) / Fixed12(), std::domain_error);
+    CHECK_THROWS_AS(Fixed12(1) / Fixed12(), bg::AssertionFailed);
     const Vec2<Fixed12> fallback{Fixed12(1), Fixed12()};
     CHECK(bg::normalizeOr(Vec2<Fixed12>{}, fallback) == fallback);
 }

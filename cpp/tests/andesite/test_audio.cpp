@@ -52,7 +52,8 @@ Clip tone(int frames, float value) {
 } // namespace
 
 TEST_CASE("audio: WAV files decode to floats") {
-    const auto mono16 = bg::audio::decodeWav(wav(1, 1, 22050, 16, {0x00, 0x40, 0x00, 0xC0, 0xFF, 0x7F}));
+    Clip mono16;
+    REQUIRE(bg::audio::decodeWav(wav(1, 1, 22050, 16, {0x00, 0x40, 0x00, 0xC0, 0xFF, 0x7F}), &mono16) == bg::Error::None);
     CHECK(mono16.sampleRate == 22050);
     CHECK(mono16.channels == 1);
     REQUIRE(mono16.frames() == 3);
@@ -60,7 +61,8 @@ TEST_CASE("audio: WAV files decode to floats") {
     CHECK(mono16.samples[1] == doctest::Approx(-0.5));
     CHECK(mono16.samples[2] == doctest::Approx(1.0).epsilon(0.001));
 
-    const auto stereo24 = bg::audio::decodeWav(wav(1, 2, 48000, 24, {0x00, 0x00, 0x40, 0x00, 0x00, 0xC0}));
+    Clip stereo24;
+    REQUIRE(bg::audio::decodeWav(wav(1, 2, 48000, 24, {0x00, 0x00, 0x40, 0x00, 0x00, 0xC0}), &stereo24) == bg::Error::None);
     REQUIRE(stereo24.frames() == 1);
     CHECK(stereo24.samples[0] == doctest::Approx(0.5));
     CHECK(stereo24.samples[1] == doctest::Approx(-0.5));
@@ -68,15 +70,19 @@ TEST_CASE("audio: WAV files decode to floats") {
     float f = 0.25f;
     std::vector<uint8_t> bytes(4);
     std::memcpy(bytes.data(), &f, 4);
-    const auto float32 = bg::audio::decodeWav(wav(3, 1, 44100, 32, bytes));
+    Clip float32;
+    REQUIRE(bg::audio::decodeWav(wav(3, 1, 44100, 32, bytes), &float32) == bg::Error::None);
     CHECK(float32.samples[0] == doctest::Approx(0.25));
 
-    const auto unsigned8 = bg::audio::decodeWav(wav(1, 1, 8000, 8, {128, 255, 0}));
+    Clip unsigned8;
+    REQUIRE(bg::audio::decodeWav(wav(1, 1, 8000, 8, {128, 255, 0}), &unsigned8) == bg::Error::None);
     CHECK(unsigned8.samples[0] == doctest::Approx(0.0));
     CHECK(unsigned8.samples[2] == doctest::Approx(-1.0));
 
-    CHECK_THROWS(bg::audio::decodeWav(std::vector<uint8_t>{1, 2, 3}));
-    CHECK_THROWS(bg::audio::decodeWav(wav(2, 1, 8000, 4, {0}))); // ADPCM
+    Clip bad;
+    CHECK(bg::audio::decodeWav(std::vector<uint8_t>{1, 2, 3}, &bad) == bg::Error::BadFormat);
+    CHECK(bg::audio::decodeWav(wav(2, 1, 8000, 4, {0}), &bad) == bg::Error::Unsupported); // ADPCM
+    CHECK(bg::audio::loadWavFile("no such file.wav", &bad) == bg::Error::NotFound);
 }
 
 TEST_CASE("audio: the mixer plays, pans, pitches, loops, fades and caps voices") {
@@ -170,7 +176,8 @@ TEST_CASE("audio: every shipped sound decodes, and each tuned event has a sound"
     int files = 0;
     for (const auto& e : std::filesystem::directory_iterator(dir)) {
         if (e.path().extension() != ".wav") continue;
-        const Clip c = bg::audio::loadWavFile(e.path().string());
+        Clip c;
+        REQUIRE(bg::audio::loadWavFile(e.path().string(), &c) == bg::Error::None);
         CHECK(c.frames() > 0);
         CHECK(c.seconds() < 30);
         files++;

@@ -1,7 +1,7 @@
 #include "bg/json.hpp"
 
-#include <fstream>
-#include <sstream>
+#include <algorithm>
+#include <charconv>
 
 namespace bg::json {
 
@@ -32,18 +32,19 @@ class Parser {
 public:
     explicit Parser(std::string_view text) : text_(text) {}
 
-    Value document() {
-        Value v = value();
+    Error document(Value* result) {
+        if (Error e = value(result); e != Error::None) return e;
         skipSpace();
-        if (at_ != text_.size()) fail("unexpected text after the document");
-        return v;
+        if (at_ != text_.size()) return fail("unexpected text after the document");
+        return Error::None;
     }
 
 private:
-    [[noreturn]] void fail(const std::string& what) const {
+    Error fail(const std::string& what) const {
         int line = 1;
         for (size_t i = 0; i < at_ && i < text_.size(); i++) line += text_[i] == '\n' ? 1 : 0;
-        throw ParseError("JSON line " + std::to_string(line) + ": " + what);
+        logError("json", ("line " + std::to_string(line) + ": " + what).c_str());
+        return Error::BadFormat;
     }
 
     void skipSpace() {
@@ -64,9 +65,10 @@ private:
         return at_ < text_.size() ? text_[at_] : '\0';
     }
 
-    void expect(char c) {
-        if (peek() != c) fail(std::string("expected '") + c + "'");
+    Error expect(char c) {
+        if (peek() != c) return fail(std::string("expected '") + c + "'");
         at_++;
+        return Error::None;
     }
 
     bool literal(std::string_view word) {
@@ -75,75 +77,71 @@ private:
         return true;
     }
 
-    Value value() {
-        Value v;
+    /// `result` must be a fresh Value.
+    Error value(Value* result) {
+        Value& v = *result;
         const char c = peek();
-        if (c == '{') {
-            v.kind_ = Value::Kind::Object;
-            at_++;
-            if (peek() == '}') {
-                at_++;
-                return v;
-            }
-            for (;;) {
-                if (peek() != '"') fail("expected a member name");
-                std::string name = string();
-                expect(':');
-                v.members_.emplace_back(std::move(name), value());
-                if (peek() == ',') {
-                    at_++;
-                    if (peek() == '}') { // tolerate a trailing comma
-                        at_++;
-                        return v;
-                    }
-                    continue;
-                }
-                expect('}');
-                return v;
-            }
-        }
-        if (c == '[') {
-            v.kind_ = Value::Kind::Array;
-            at_++;
-            if (peek() == ']') {
-                at_++;
-                return v;
-            }
-            for (;;) {
-                v.array_.push_back(value());
-                if (peek() == ',') {
-                    at_++;
-                    if (peek() == ']') {
-                        at_++;
-                        return v;
-                    }
-                    continue;
-                }
-                expect(']');
-                return v;
-            }
-        }
+        if (c == '{') return object(result);
+        if (c == '[') return array(result);
         if (c == '"') {
             v.kind_ = Value::Kind::String;
-            v.string_ = string();
-            return v;
+            return string(&v.string_);
         }
-        if (c == '-' || (c >= '0' && c <= '9')) return number();
+        if (c == '-' || (c >= '0' && c <= '9')) return number(result);
         if (literal("true")) {
             v.kind_ = Value::Kind::Bool;
             v.bool_ = true;
-            return v;
+            return Error::None;
         }
         if (literal("false")) {
             v.kind_ = Value::Kind::Bool;
-            return v;
+            return Error::None;
         }
-        if (literal("null")) return v;
-        fail("unexpected character");
+        if (literal("null")) return Error::None;
+        return fail("unexpected character");
     }
 
-    Value number() {
-        Value v;
+    /// After an element: a comma continues the list (a trailing one is tolerated), `close` ends it.
+    Error endOfElement(char close, bool* done) {
+        *done = false;
+        if (peek() == ',') {
+            at_++;
+            if (peek() != close) return Error::None;
+        }
+        *done = true;
+        return expect(close);
+    }
+
+    Error object(Value* result) {
+        result->kind_ = Value::Kind::Object;
+        at_++;
+        bool done = peek() == '}';
+        if (done) at_++;
+        while (!done) {
+            if (peek() != '"') return fail("expected a member name");
+            auto& [name, member] = result->members_.emplace_back();
+            if (Error e = string(&name); e != Error::None) return e;
+            if (Error e = expect(':'); e != Error::None) return e;
+            if (Error e = value(&member); e != Error::None) return e;
+            if (Error e = endOfElement('}', &done); e != Error::None) return e;
+        }
+        return Error::None;
+    }
+
+    Error array(Value* result) {
+        result->kind_ = Value::Kind::Array;
+        at_++;
+        bool done = peek() == ']';
+        if (done) at_++;
+        while (!done) {
+            if (Error e = value(&result->array_.emplace_back()); e != Error::None) return e;
+            if (Error e = endOfElement(']', &done); e != Error::None) return e;
+        }
+        return Error::None;
+    }
+
+    Error number(Value* result) {
+        Value& v = *result;
         v.kind_ = Value::Kind::Number;
         const size_t start = at_;
         bool negative = false;
@@ -153,11 +151,14 @@ private:
         }
         int64_t mantissa = 0;
         int64_t den = 1;
-        bool digits = false;
+        bool digits = false, tooLarge = false;
         auto addDigit = [&](char d, bool fraction) {
             digits = true;
             if (fraction && den >= 1000000000) return; // beyond 9 decimals: dropped
-            if (mantissa > (INT64_MAX - 9) / 10) fail("number too large");
+            if (mantissa > (INT64_MAX - 9) / 10) {
+                tooLarge = true;
+                return;
+            }
             mantissa = mantissa * 10 + (d - '0');
             if (fraction) den *= 10;
         };
@@ -166,7 +167,8 @@ private:
             at_++;
             while (at_ < text_.size() && text_[at_] >= '0' && text_[at_] <= '9') addDigit(text_[at_++], true);
         }
-        if (!digits) fail("malformed number");
+        if (tooLarge) return fail("number too large");
+        if (!digits) return fail("malformed number");
         if (at_ < text_.size() && (text_[at_] == 'e' || text_[at_] == 'E')) {
             at_++;
             bool expNegative = false;
@@ -180,7 +182,7 @@ private:
                 } else if (den > 1) {
                     den /= 10;
                 } else {
-                    if (mantissa > INT64_MAX / 10) fail("number too large");
+                    if (mantissa > INT64_MAX / 10) return fail("number too large");
                     mantissa *= 10;
                 }
             }
@@ -192,12 +194,12 @@ private:
         }
         v.number_ = {negative ? -mantissa : mantissa, den};
         v.string_ = std::string(text_.substr(start, at_ - start));
-        return v;
+        return Error::None;
     }
 
-    std::string string() {
-        expect('"');
-        std::string out;
+    Error string(std::string* result) {
+        if (Error e = expect('"'); e != Error::None) return e;
+        std::string& out = *result;
         while (at_ < text_.size() && text_[at_] != '"') {
             char c = text_[at_++];
             if (c != '\\') {
@@ -213,8 +215,10 @@ private:
             case 'b': out += '\b'; break;
             case 'f': out += '\f'; break;
             case 'u': {
-                if (at_ + 4 > text_.size()) fail("bad \\u escape");
-                const unsigned code = static_cast<unsigned>(std::stoul(std::string(text_.substr(at_, 4)), nullptr, 16));
+                if (at_ + 4 > text_.size()) return fail("bad \\u escape");
+                unsigned code = 0;
+                const char* hex = text_.data() + at_;
+                if (std::from_chars(hex, hex + 4, code, 16).ptr != hex + 4) return fail("bad \\u escape");
                 at_ += 4;
                 // UTF-8 (BMP only, which is all tuning data needs).
                 if (code < 0x80) {
@@ -232,33 +236,22 @@ private:
             default: out += c; break;
             }
         }
-        if (at_ >= text_.size()) fail("unterminated string");
+        if (at_ >= text_.size()) return fail("unterminated string");
         at_++;
-        return out;
+        return Error::None;
     }
 
     std::string_view text_;
     size_t at_ = 0;
 };
 
-Value parse(std::string_view text) {
+Error parse(std::string_view text, Value* result) {
     // Skip a UTF-8 byte order mark.
     if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF && static_cast<unsigned char>(text[1]) == 0xBB &&
         static_cast<unsigned char>(text[2]) == 0xBF)
         text.remove_prefix(3);
-    return Parser(text).document();
-}
-
-Value parseFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot read " + path);
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    try {
-        return parse(buffer.str());
-    } catch (const ParseError& e) {
-        throw ParseError(path + ": " + e.what());
-    }
+    *result = Value{};
+    return Parser(text).document(result);
 }
 
 } // namespace bg::json

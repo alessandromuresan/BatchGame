@@ -820,7 +820,11 @@ int main(int argc, char** argv) {
             savesDir = (ec ? std::filesystem::current_path() : exe.parent_path()) / "saves";
             settingsFile = savesDir.parent_path() / "settings.ini";
         }
-        andesite::GameData data = andesite::GameData::load(dataDir);
+        andesite::GameData data;
+        if (andesite::GameData::load(dataDir, &data) != bg::Error::None) {
+            std::cerr << "fatal: cannot load the game data in " << dataDir << "\n";
+            return 2;
+        }
         data.setDemoActive(o.demo);
         if (o.mode == "play") return runFrontEnd(o, data);
         if (o.mode == "host") return runHost(o, data);

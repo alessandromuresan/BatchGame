@@ -20,7 +20,7 @@ struct SavedItem {
     ItemRarity rarity = ItemRarity::Normal;
     int level = 1;
     std::string name;
-    std::vector<StatLine> stats;
+    StatLines stats;
     friend bool operator==(const SavedItem&, const SavedItem&) = default;
 };
 
@@ -72,7 +72,8 @@ inline SavedItem readSaved(Reader& r) {
     const int lines = r.u8();
     for (int k = 0; k < lines && r.ok(); k++) {
         const uint8_t s = r.u8();
-        i.stats.push_back({static_cast<ItemStat>(s & 0x7F), r.i32(), (s & 0x80) != 0});
+        const StatLine line{static_cast<ItemStat>(s & 0x7F), r.i32(), (s & 0x80) != 0};
+        if (!i.stats.full()) i.stats.push_back(line); // no item has more, but a hand-edited save may
     }
     return i;
 }
@@ -173,7 +174,7 @@ inline Item fromSaved(const GameData& data, const SavedItem& s, items::UidSource
     item.level = static_cast<uint8_t>(std::clamp(s.level, 1, 255));
     item.name = s.name.substr(0, 64);
     for (const StatLine& line : s.stats)
-        if (line.stat < ItemStat::Count && item.stats.size() < 16) item.stats.push_back({line.stat, std::clamp(line.value, -9999, 9999), line.implicit});
+        if (line.stat < ItemStat::Count && !item.stats.full()) item.stats.push_back({line.stat, std::clamp(line.value, -9999, 9999), line.implicit});
     return item;
 }
 

@@ -123,11 +123,12 @@ private:
     void load(Entry& e, const std::string& name) {
         const auto file = files_.find(name);
         if (file == files_.end()) return;
-        try {
-            e.variants.push_back(mixer_.add(bg::audio::loadWavFile(file->second)));
-        } catch (const std::exception& ex) {
-            std::fprintf(stderr, "[audio] %s\n", ex.what());
+        bg::audio::Clip clip;
+        if (bg::Error error = bg::audio::loadWavFile(file->second, &clip); error != bg::Error::None) {
+            bg::logError("audio", (file->second + ": " + bg::errorText(error)).c_str());
+            return;
         }
+        e.variants.push_back(mixer_.add(std::move(clip)));
     }
 
     bg::audio::Mixer& mixer_;

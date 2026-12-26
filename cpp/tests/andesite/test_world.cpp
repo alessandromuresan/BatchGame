@@ -1,5 +1,8 @@
 // Andesite: data loading, the area generators (the original's automation tests, ported), the
 // world layout, collision and pathfinding.
+#include <filesystem>
+#include <fstream>
+
 #include <doctest/doctest.h>
 
 #include "andesite/area_gen.hpp"
@@ -12,7 +15,8 @@
 using namespace andesite;
 
 TEST_CASE("json: decimals stay exact") {
-    const auto v = bg::json::parse(R"({"a": 0.35, "b": -12, "c": 1.50, "d": 2e3, "s": "x\ny", "arr": [1, 2, 3,], "t": true, "n": null})");
+    bg::json::Value v;
+    REQUIRE(bg::json::parse(R"({"a": 0.35, "b": -12, "c": 1.50, "d": 2e3, "s": "x\ny", "arr": [1, 2, 3,], "t": true, "n": null})", &v) == bg::Error::None);
     CHECK(v["a"].asDecimal() == bg::json::Decimal{35, 100});
     CHECK(v["b"].asInt() == -12);
     CHECK(v["c"].asDecimal() == bg::json::Decimal{15, 10});
@@ -23,7 +27,10 @@ TEST_CASE("json: decimals stay exact") {
     CHECK(v["t"].asBool());
     CHECK(v["n"].isNull());
     CHECK(v["missing"].isNull());
-    CHECK_THROWS_AS(bg::json::parse("{\"a\": }"), bg::json::ParseError);
+    for (const char* bad : {R"({"a": })", R"({"a" 1})", R"([1, 2)", R"({"a": 1} x)", R"("\u12G4")", R"("abc)", "99999999999999999999", "-", "{,}", ""}) {
+        bg::json::Value ignored;
+        CHECK_MESSAGE(bg::json::parse(bad, &ignored) == bg::Error::BadFormat, bad);
+    }
     CHECK(toScalar<bg::Fixed12>(v["a"].asDecimal()) == bg::Fixed12::ratio(35, 100));
 }
 
@@ -44,6 +51,22 @@ TEST_CASE("data: the original tuning files load") {
         CHECK(l.outdoorCells * 1000 <= Config::MaxRegionSize);
         for (const EnemySpawnEntry& e : l.enemies) CHECK_MESSAGE(d.findCharacter(e.enemy) != nullptr, e.enemy);
     }
+}
+
+TEST_CASE("data: missing files and tuning beyond the fixed capacities are refused") {
+    namespace fs = std::filesystem;
+    GameData d;
+    CHECK(GameData::load("no such directory", &d) == bg::Error::NotFound);
+
+    const fs::path dir = fs::temp_directory_path() / "andesite_limits_test";
+    fs::remove_all(dir);
+    fs::copy(ANDESITE_DATA_DIR, dir);
+    CHECK(GameData::load(dir.string(), &d) == bg::Error::None);
+    std::ofstream(dir / "items.json") << "{\"BagSize\": " << DataLimits::BagSize + 1 << "}";
+    CHECK(GameData::load(dir.string(), &d) == bg::Error::OutOfRange);
+    std::ofstream(dir / "items.json") << R"({"Bases": [{"Id": "X", "Type": "Spoon"}]})";
+    CHECK(GameData::load(dir.string(), &d) == bg::Error::BadFormat);
+    fs::remove_all(dir);
 }
 
 TEST_CASE("random: deterministic and in range") {

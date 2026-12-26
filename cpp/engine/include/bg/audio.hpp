@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "bg/error.hpp"
+
 namespace bg::audio {
 
 /// Decoded PCM: interleaved floats in [-1, 1].
@@ -21,9 +23,9 @@ struct Clip {
 };
 
 /// RIFF WAVE: PCM 8/16/24/32-bit or 32-bit float, mono or stereo (more channels are folded to
-/// stereo). Throws std::runtime_error on anything else.
-Clip decodeWav(std::span<const uint8_t> bytes);
-Clip loadWavFile(const std::string& path);
+/// stereo). Anything else is an error.
+Error decodeWav(std::span<const uint8_t> bytes, Clip* result);
+Error loadWavFile(const std::string& path, Clip* result);
 
 using ClipId = uint32_t;  // 0 = none
 using VoiceId = uint32_t; // 0 = none

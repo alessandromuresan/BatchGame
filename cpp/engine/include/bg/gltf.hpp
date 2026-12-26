@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "bg/error.hpp"
 #include "bg/gfx.hpp"
 
 namespace bg::gltf {
@@ -80,8 +81,7 @@ struct Document {
     int findNode(const std::string& name) const;
 };
 
-/// Throws std::runtime_error on malformed input.
-Document loadGlb(std::span<const uint8_t> bytes);
-Document loadGlbFile(const std::string& path);
+Error loadGlb(std::span<const uint8_t> bytes, Document* result);
+Error loadGlbFile(const std::string& path, Document* result);
 
 } // namespace bg::gltf

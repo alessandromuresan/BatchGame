@@ -37,13 +37,13 @@ public:
         for (const std::string& file : libraries) {
             const fs::path path = anims / file;
             if (!fs::exists(path, ec)) continue;
-            try {
-                const bg::gltf::Document doc = bg::gltf::loadGlbFile(path.string());
-                if (skeleton_.size() == 0) skeleton_ = bg::anim::Skeleton::fromGltf(doc);
-                clips_.add(doc, skeleton_);
-            } catch (const std::exception& e) {
-                error_ = e.what();
+            bg::gltf::Document doc;
+            if (bg::Error e = bg::gltf::loadGlbFile(path.string(), &doc); e != bg::Error::None) {
+                error_ = path.string() + ": " + bg::errorText(e);
+                continue;
             }
+            if (skeleton_.size() == 0) skeleton_ = bg::anim::Skeleton::fromGltf(doc);
+            clips_.add(doc, skeleton_);
         }
     }
 
@@ -60,21 +60,25 @@ public:
         if (found != models_.end()) return found->second ? &*found->second : nullptr;
         std::optional<Model>& slot = models_[meshPath];
         const std::string name = meshPath.substr(meshPath.find_last_of('/') + 1);
-        try {
-            const bg::gltf::Document doc = bg::gltf::loadGlbFile((std::filesystem::path(dir_) / "characters" / (name + ".glb")).string());
-            slot = Model{renderer.uploadSkinnedMesh(convert(doc))};
-        } catch (const std::exception& e) {
-            error_ = e.what();
+        const std::string path = (std::filesystem::path(dir_) / "characters" / (name + ".glb")).string();
+        bg::gltf::Document doc;
+        bg::gfx::SkinnedMeshData mesh;
+        bg::Error e = bg::gltf::loadGlbFile(path, &doc);
+        if (e == bg::Error::None) e = convert(doc, &mesh);
+        if (e != bg::Error::None) {
+            error_ = path + ": " + bg::errorText(e);
+            return nullptr;
         }
-        return slot ? &*slot : nullptr;
+        slot = Model{renderer.uploadSkinnedMesh(mesh)};
+        return &*slot;
     }
 
 private:
     /// Every primitive of the skinned mesh as one rigidly bound mesh; each vertex follows its
     /// heaviest joint (the generated characters bind each part to exactly one), remapped to the
     /// animation skeleton by name.
-    bg::gfx::SkinnedMeshData convert(const bg::gltf::Document& doc) const {
-        bg::gfx::SkinnedMeshData out;
+    bg::Error convert(const bg::gltf::Document& doc, bg::gfx::SkinnedMeshData* result) const {
+        bg::gfx::SkinnedMeshData& out = *result;
         int skinIndex = 0, meshIndex = -1;
         for (const bg::gltf::Node& n : doc.nodes)
             if (n.mesh >= 0 && n.skin >= 0) {
@@ -82,7 +86,7 @@ private:
                 skinIndex = n.skin;
                 break;
             }
-        if (meshIndex < 0 || doc.skins.empty()) throw std::runtime_error("no skinned mesh");
+        if (meshIndex < 0 || doc.skins.empty()) return bg::Error::BadFormat; // no skinned mesh
         const bg::gltf::Skin& skin = doc.skins[static_cast<size_t>(skinIndex)];
         std::vector<uint8_t> remap(skin.joints.size(), 0);
         for (size_t j = 0; j < skin.joints.size(); j++) remap[j] = static_cast<uint8_t>(std::max(0, skeleton_.find(doc.nodes[static_cast<size_t>(skin.joints[j])].name)));
@@ -111,7 +115,7 @@ private:
             }
             for (uint32_t index : p.indices) out.indices.push_back(base + index);
         }
-        return out;
+        return bg::Error::None;
     }
 
     std::string dir_;

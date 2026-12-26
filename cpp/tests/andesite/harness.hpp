@@ -23,7 +23,12 @@
 namespace atest {
 
 inline const andesite::GameData& gameData() {
-    static const andesite::GameData data = andesite::GameData::load(ANDESITE_DATA_DIR);
+    static const andesite::GameData data = [] {
+        andesite::GameData d;
+        const bg::Error e = andesite::GameData::load(ANDESITE_DATA_DIR, &d);
+        BG_ASSERT(e == bg::Error::None, "the game data loads");
+        return d;
+    }();
     return data;
 }
 

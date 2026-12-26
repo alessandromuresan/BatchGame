@@ -5,11 +5,12 @@
 #include <cstdint>
 #include <map>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "bg/error.hpp"
 
 namespace bg::json {
 
@@ -18,11 +19,6 @@ struct Decimal {
     int64_t num = 0;
     int64_t den = 1;
     friend constexpr bool operator==(Decimal, Decimal) = default;
-};
-
-class ParseError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
 };
 
 class Value {
@@ -71,10 +67,7 @@ private:
     std::vector<std::pair<std::string, Value>> members_;
 };
 
-/// Throws ParseError (with the line number) on malformed input.
-Value parse(std::string_view text);
-
-/// Reads and parses a file. Throws std::runtime_error if it cannot be read.
-Value parseFile(const std::string& path);
+/// Malformed input is BadFormat; what is wrong, and on which line, is logged.
+Error parse(std::string_view text, Value* result);
 
 } // namespace bg::json

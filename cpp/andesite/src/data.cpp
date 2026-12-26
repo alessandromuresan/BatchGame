@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
-#include <stdexcept>
+#include <utility>
 
 #include "bg/fixed.hpp"
 
@@ -23,6 +23,8 @@ const char* toString(ItemStat s) {
     static const char* names[] = {"Damage", "Armor", "Life", "Mana"};
     return s < ItemStat::Count ? names[static_cast<int>(s)] : "?";
 }
+
+using bg::Error;
 
 struct DataLoader {
     static void get(const Value& o, const char* key, Num& out) {
@@ -52,32 +54,35 @@ struct DataLoader {
     }
 
     template <class E>
-    static E parseEnum(const std::string& text, E count, const char* what) {
-        for (int i = 0; i < static_cast<int>(count); i++)
-            if (text == toString(static_cast<E>(i))) return static_cast<E>(i);
-        throw std::runtime_error(std::string("unknown ") + what + " '" + text + "'");
+    static Error parseEnum(const std::string& text, const char* what, E* result) {
+        for (int i = 0; i < static_cast<int>(E::Count); i++)
+            if (text == toString(static_cast<E>(i))) {
+                *result = static_cast<E>(i);
+                return Error::None;
+            }
+        bg::logError("data", (std::string("unknown ") + what + " '" + text + "'").c_str());
+        return Error::BadFormat;
     }
 
-    static void get(const Value& o, const char* key, ItemType& out) {
-        if (o[key].isString()) out = parseEnum(o[key].asString(), ItemType::Count, "item type");
+    static Error get(const Value& o, const char* key, ItemType& out) {
+        return o[key].isString() ? parseEnum(o[key].asString(), "item type", &out) : Error::None;
     }
-    static void get(const Value& o, const char* key, ItemStat& out) {
-        if (o[key].isString()) out = parseEnum(o[key].asString(), ItemStat::Count, "item stat");
+    static Error get(const Value& o, const char* key, ItemStat& out) {
+        return o[key].isString() ? parseEnum(o[key].asString(), "item stat", &out) : Error::None;
     }
-    static void get(const Value& o, const char* key, ItemRarity& out) {
-        if (o[key].isString()) out = parseEnum(o[key].asString(), ItemRarity::Count, "item rarity");
+    static Error get(const Value& o, const char* key, ItemRarity& out) {
+        return o[key].isString() ? parseEnum(o[key].asString(), "item rarity", &out) : Error::None;
     }
 
-    static std::vector<StatRange> statRanges(const Value& list) {
-        std::vector<StatRange> out;
+    static Error statRanges(const Value& list, std::vector<StatRange>* result) {
         for (const Value& v : list.items()) {
             StatRange r;
-            get(v, "Stat", r.stat);
+            if (Error e = get(v, "Stat", r.stat); e != Error::None) return e;
             get(v, "Min", r.min);
             get(v, "Max", r.max);
-            out.push_back(r);
+            result->push_back(r);
         }
-        return out;
+        return Error::None;
     }
 
     static CharacterStats character(const Value& v) {
@@ -180,8 +185,8 @@ struct DataLoader {
         return l;
     }
 
-    static ItemsDef items(const Value& v) {
-        ItemsDef d;
+    static Error items(const Value& v, ItemsDef* result) {
+        ItemsDef& d = *result;
         get(v, "BagSize", d.bagSize);
         get(v, "ArmorScale", d.armorScale);
         get(v, "LevelScale", d.levelScale);
@@ -211,7 +216,7 @@ struct DataLoader {
         }
         for (const Value& r : v["Rarities"].items()) {
             RarityDef def;
-            get(r, "Rarity", def.rarity);
+            if (Error e = get(r, "Rarity", def.rarity); e != Error::None) return e;
             get(r, "Color", def.color);
             get(r, "Weight", def.weight);
             get(r, "MinAffixes", def.minAffixes);
@@ -224,10 +229,10 @@ struct DataLoader {
             get(b, "Id", def.id);
             get(b, "DisplayName", def.displayName);
             get(b, "ShortName", def.shortName);
-            get(b, "Type", def.type);
+            if (Error e = get(b, "Type", def.type); e != Error::None) return e;
             get(b, "Color", def.color);
             get(b, "Weight", def.weight);
-            def.implicit = statRanges(b["Implicit"]);
+            if (Error e = statRanges(b["Implicit"], &def.implicit); e != Error::None) return e;
             d.bases.push_back(def);
         }
         for (const Value& a : v["Affixes"].items()) {
@@ -235,10 +240,11 @@ struct DataLoader {
             get(a, "Id", def.id);
             get(a, "Text", def.text);
             get(a, "Prefix", def.prefix);
-            get(a, "Stat", def.stat);
+            if (Error e = get(a, "Stat", def.stat); e != Error::None) return e;
             get(a, "Min", def.min);
             get(a, "Max", def.max);
-            for (const Value& t : a["Types"].items()) def.types.push_back(parseEnum(t.asString(), ItemType::Count, "item type"));
+            for (const Value& t : a["Types"].items())
+                if (Error e = parseEnum(t.asString(), "item type", &def.types.emplace_back()); e != Error::None) return e;
             get(a, "Weight", def.weight);
             d.affixes.push_back(def);
         }
@@ -248,16 +254,16 @@ struct DataLoader {
             get(u, "DisplayName", def.displayName);
             get(u, "Base", def.base);
             get(u, "Flavor", def.flavor);
-            def.stats = statRanges(u["Stats"]);
+            if (Error e = statRanges(u["Stats"], &def.stats); e != Error::None) return e;
             d.uniques.push_back(def);
         }
         get(v, "RareNamesA", d.rareNamesA);
         get(v, "RareNamesB", d.rareNamesB);
-        return d;
+        return Error::None;
     }
 
-    static ProgressionDef progression(const Value& v) {
-        ProgressionDef p;
+    static Error progression(const Value& v, ProgressionDef* result) {
+        ProgressionDef& p = *result;
         get(v, "MaxLevel", p.maxLevel);
         get(v, "XpBase", p.xpBase);
         get(v, "XpExponent", p.xpExponent);
@@ -280,8 +286,7 @@ struct DataLoader {
             get(s, "Description", def.description);
             p.skills.push_back(def);
         }
-        buildXpTable(p);
-        return p;
+        return buildXpTable(p);
     }
 
     /// n ^ (num / den) in Q24. The whole part is repeated multiplication; each binary digit of
@@ -305,9 +310,12 @@ struct DataLoader {
 
     /// XpBase * N ^ XpExponent, rounded, summed (as the original). Computed once at load, in
     /// integers only, so every machine gets the same table.
-    static void buildXpTable(ProgressionDef& p) {
+    static Error buildXpTable(ProgressionDef& p) {
         const Num base = p.xpBase, exponent = p.xpExponent;
-        if (exponent.num < 0 || exponent.num > int64_t{4} * exponent.den) throw std::runtime_error("XpExponent must be between 0 and 4");
+        if (exponent.num < 0 || exponent.num > int64_t{4} * exponent.den) {
+            bg::logError("data", "XpExponent must be between 0 and 4");
+            return Error::OutOfRange;
+        }
         p.xpTable.assign(static_cast<size_t>(std::max(p.maxLevel, 1) + 2), 0);
         const int64_t one = int64_t{base.den} << 24;
         int64_t total = 0;
@@ -315,6 +323,7 @@ struct DataLoader {
             p.xpTable[n] = total;
             total += (base.num * powQ24(static_cast<int64_t>(n), exponent.num, exponent.den) + one / 2) / one;
         }
+        return Error::None;
     }
 
     static int64_t gcd(int64_t a, int64_t b) {
@@ -366,15 +375,39 @@ struct DataLoader {
             if (key != "HearingRadius" && key != "HearingFalloff" && key != "MaxVoices" && key != "Sounds") s.extra.emplace_back(key, value);
         return s;
     }
+
+    /// The tuning must fit the fixed capacities of the simulation (DataLimits).
+    static Error checkLimits(const GameData& d) {
+        auto check = [](size_t value, size_t limit, const char* what) {
+            if (value <= limit) return Error::None;
+            bg::logError("data", (std::string(what) + ": " + std::to_string(value) + ", at most " + std::to_string(limit) + " supported").c_str());
+            return Error::OutOfRange;
+        };
+        auto count = [](int n) { return static_cast<size_t>(std::max(n, 0)); };
+        if (Error e = check(count(d.items_.bagSize), DataLimits::BagSize, "BagSize"); e != Error::None) return e;
+        if (Error e = check(d.items_.affixes.size(), DataLimits::Affixes, "item affixes"); e != Error::None) return e;
+        for (const ItemBaseDef& b : d.items_.bases)
+            if (Error e = check(b.implicit.size(), DataLimits::ImplicitStats, "implicit stats on an item base"); e != Error::None) return e;
+        for (const NpcDef& n : d.npcs_)
+            if (Error e = check(count(n.stockCount), DataLimits::StockCount, "StockCount"); e != Error::None) return e;
+        size_t bosses = 0;
+        for (const CharacterStats& c : d.characters_) {
+            bool boss = c.behavior == "Boss";
+            for (const LevelDef& l : d.levels_) boss = boss || l.boss == c.id;
+            bosses += boss ? 1 : 0;
+        }
+        return check(bosses, DataLimits::Bosses, "bosses");
+    }
 };
 
 namespace {
-std::string readText(const std::string& path) {
+Error readText(const std::string& path, std::string* result) {
     std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot read game data " + path);
+    if (!in) return Error::NotFound;
     std::ostringstream buffer;
     buffer << in.rdbuf();
-    return buffer.str();
+    *result = buffer.str();
+    return Error::None;
 }
 
 void hashInto(uint64_t& h, const std::string& text) {
@@ -385,47 +418,46 @@ void hashInto(uint64_t& h, const std::string& text) {
 }
 } // namespace
 
-GameData GameData::load(const std::string& directory) {
-    GameData d;
+Error GameData::load(const std::string& directory, GameData* result) {
+    GameData& d = *result;
+    d = GameData{};
     d.contentHash_ = 14695981039346656037ULL;
-    auto file = [&](const char* name) {
-        const std::string path = directory + "/" + name;
-        const std::string text = readText(path);
-        hashInto(d.contentHash_, text);
-        try {
-            return bg::json::parse(text);
-        } catch (const bg::json::ParseError& e) {
-            throw bg::json::ParseError(path + ": " + e.what());
-        }
+    // In this order: the content hash depends on it.
+    Value characters, abilities, levels, items, progression, npcs, demo, sounds;
+    const std::pair<const char*, Value*> files[] = {
+        {"characters.json", &characters},   {"abilities.json", &abilities}, {"levels.json", &levels}, {"items.json", &items},
+        {"progression.json", &progression}, {"npcs.json", &npcs},           {"demo.json", &demo},     {"sounds.json", &sounds},
     };
+    for (const auto& [name, document] : files) {
+        const std::string path = directory + "/" + name;
+        std::string text;
+        Error e = readText(path, &text);
+        if (e == Error::None) {
+            hashInto(d.contentHash_, text);
+            e = bg::json::parse(text, document);
+        }
+        if (e != Error::None) {
+            bg::logError("data", (path + ": " + bg::errorText(e)).c_str());
+            return e;
+        }
+    }
 
-    // Parsed documents are held in locals: a range-for over a member of a temporary would
-    // outlive the temporary (until C++23).
-    const Value characters = file("characters.json");
     for (const Value& v : characters["Characters"].items()) d.characters_.push_back(DataLoader::character(v));
-    const Value abilities = file("abilities.json");
     for (const Value& v : abilities["Abilities"].items()) d.abilities_.push_back(DataLoader::ability(v));
-    {
-        const Value levels = file("levels.json");
-        DataLoader::get(levels["Hub"], "DisplayName", d.hub_.displayName);
-        if (levels["Hub"].has("Theme")) d.hub_.theme = DataLoader::theme(levels["Hub"]["Theme"]);
-        DataLoader::get(levels["Ending"], "Title", d.ending_.title);
-        DataLoader::get(levels["Ending"], "Message", d.ending_.message);
-        for (const Value& v : levels["Levels"].items()) d.levels_.push_back(DataLoader::level(v));
-    }
-    d.items_ = DataLoader::items(file("items.json"));
-    d.progression_ = DataLoader::progression(file("progression.json"));
-    const Value npcs = file("npcs.json");
+    DataLoader::get(levels["Hub"], "DisplayName", d.hub_.displayName);
+    if (levels["Hub"].has("Theme")) d.hub_.theme = DataLoader::theme(levels["Hub"]["Theme"]);
+    DataLoader::get(levels["Ending"], "Title", d.ending_.title);
+    DataLoader::get(levels["Ending"], "Message", d.ending_.message);
+    for (const Value& v : levels["Levels"].items()) d.levels_.push_back(DataLoader::level(v));
+    if (Error e = DataLoader::items(items, &d.items_); e != Error::None) return e;
+    if (Error e = DataLoader::progression(progression, &d.progression_); e != Error::None) return e;
     for (const Value& v : npcs["Npcs"].items()) d.npcs_.push_back(DataLoader::npc(v));
-    {
-        const Value demo = file("demo.json");
-        DataLoader::get(demo, "Enabled", d.demo_.enabled);
-        DataLoader::get(demo, "Levels", d.demo_.levels);
-        DataLoader::get(demo, "EndTitle", d.demo_.endTitle);
-        DataLoader::get(demo, "EndMessage", d.demo_.endMessage);
-    }
-    d.sounds_ = DataLoader::sounds(file("sounds.json"));
-    return d;
+    DataLoader::get(demo, "Enabled", d.demo_.enabled);
+    DataLoader::get(demo, "Levels", d.demo_.levels);
+    DataLoader::get(demo, "EndTitle", d.demo_.endTitle);
+    DataLoader::get(demo, "EndMessage", d.demo_.endMessage);
+    d.sounds_ = DataLoader::sounds(sounds);
+    return DataLoader::checkLimits(d);
 }
 
 GameData GameData::minimal() {
@@ -448,7 +480,8 @@ GameData GameData::minimal() {
     level.displayName = "Test Level";
     level.dungeonName = "Test Dungeon";
     d.levels_.push_back(level);
-    DataLoader::buildXpTable(d.progression_);
+    const Error e = DataLoader::buildXpTable(d.progression_);
+    BG_ASSERT(e == Error::None, "the built-in tuning is valid");
     return d;
 }
 

@@ -7,6 +7,7 @@
 #include <string>
 
 #include "bg/bytes.hpp"
+#include "bg/error.hpp"
 
 namespace bg {
 
@@ -14,8 +15,7 @@ FrameEventBuffer::FrameEventBuffer(size_t maxEvents, size_t maxPayloadBytes)
     : events_(std::max<size_t>(maxEvents, 2)), payload_(maxPayloadBytes) {}
 
 uint32_t FrameEventBuffer::frameTime() const {
-    if (count_ == 0 || events_[count_ - 1].type != EventType::Tick)
-        throw std::logic_error("Frame has no closing Tick event.");
+    BG_ASSERT(count_ > 0 && events_[count_ - 1].type == EventType::Tick, "Frame has no closing Tick event.");
     return events_[count_ - 1].time;
 }
 
@@ -47,7 +47,7 @@ bool FrameEventBuffer::pushWithPayload(EventType type, uint32_t time, std::span<
 }
 
 std::span<const uint8_t> FrameEventBuffer::payload(const Event& e) const {
-    if (e.epoch_ != epoch_) throw std::logic_error("Event payload used after its frame was reset.");
+    BG_ASSERT(e.epoch_ == epoch_, "Event payload used after its frame was reset.");
     return {payload_.data() + e.offset_, e.length};
 }
 
