@@ -112,7 +112,7 @@ void Characters::advance(Track& t, const Kind& kind, const Body& body) const {
     t.x = body.worldX;
     t.y = body.worldY;
     const int moved = std::max(dx, dy) + std::min(dx, dy) * 3 / 8; // close to the real length
-    const int speed = moved > 400 ? 0 : moved * 60 / ticks_;        // a jump is travel, not speed
+    const int speed = moved > 400 || ticks_ == 0 ? 0 : moved * 60 / ticks_; // a jump is travel, not speed; 0 ticks: the game is paused
     t.speed += (speed - t.speed) * std::min(ticks_, 4) / 5;
 
     if (body.dead && !t.dead) start(t, static_cast<int>(Action::Death));

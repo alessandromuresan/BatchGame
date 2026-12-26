@@ -5,26 +5,31 @@
 //   d-pad                          walk
 //   Cross                          primary attack (the nearest enemy)
 //   Square, Circle, Triangle       skills
+//   L1 and one of the four         drink from the belt
+//   R1                             pick up, talk
+//   Start                          items and character
 //   Select                         travel to the next region
 //   L2                             timings and memory, on and off
 #include <psxapi.h>
 #include <psxgpu.h>
-#include <psxpad.h>
 #include <stdio.h>
 
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "andesite/simulation.hpp"
 #include "camera.hpp"
 #include "characters.hpp"
 #include "directions.hpp"
 #include "effects.hpp"
+#include "game.hpp"
 #include "hud.hpp"
+#include "menus.hpp"
+#include "pad.hpp"
 #include "runtime.hpp"
 #include "scenery.hpp"
 #include "screen.hpp"
+#include "style.hpp"
 
 #define TUNING(name) extern "C" const char name##_begin[], name##_end[];
 TUNING(data_characters)
@@ -44,9 +49,11 @@ TUNING(data_font)
 namespace {
 
 using namespace andesite;
-using S = bg::Fixed12;
+using S = psx::Scalar;
 using O = bg::ScalarOps<S>;
-using Simulation = GameSimulation<S>;
+using psx::Hero;
+using psx::Pad;
+using psx::Simulation;
 using psx::Direction;
 using psx::directions;
 using psx::Rgb;
@@ -57,31 +64,8 @@ constexpr bool Tour = true; // plays by itself, three seconds in every region, a
 constexpr bool Tour = false;
 #endif
 constexpr uint32_t WorldSeed = 1337;
-constexpr int Hero = 0;
-
-class Pad {
-public:
-    void open() {
-        InitPAD(raw_[0], sizeof raw_[0], raw_[1], sizeof raw_[1]);
-        StartPAD();
-        ChangeClearPAD(0);
-    }
-    void poll() {
-        const auto* pad = reinterpret_cast<const PADTYPE*>(raw_[0]);
-        const bool usable = pad->stat == 0 && (pad->type == PAD_ID_DIGITAL || pad->type == PAD_ID_ANALOG || pad->type == PAD_ID_ANALOG_STICK);
-        before_ = now_;
-        now_ = usable ? static_cast<uint16_t>(~pad->btn) : uint16_t{0};
-        used_ = used_ || now_ != 0;
-    }
-    bool held(int button) const { return (now_ & button) != 0; }
-    bool pressed(int button) const { return held(button) && (before_ & button) == 0; }
-    bool everUsed() const { return used_; }
-
-private:
-    alignas(4) uint8_t raw_[2][34] = {};
-    uint16_t now_ = 0, before_ = 0;
-    bool used_ = false;
-};
+constexpr int FaceButtons[] = {PAD_CROSS, PAD_SQUARE, PAD_CIRCLE, PAD_TRIANGLE};
+constexpr int BeltButton = PAD_L1, UseButton = PAD_R1;
 
 /// The pad as a hero command. The camera looks along (1, 1), so "up" walks that way.
 class Controls {
@@ -94,9 +78,8 @@ public:
         c.moveY = static_cast<int16_t>((up + right) * 512);
         c.travelSeq = hero.motion.travelSeq;
 
-        static constexpr int buttons[] = {PAD_CROSS, PAD_SQUARE, PAD_CIRCLE, PAD_TRIANGLE};
         for (int slot = 0; slot < MaxHeroSlots; slot++) {
-            if (!(pad.held(buttons[slot]) || Tour) || hero.cooldowns[static_cast<size_t>(slot)] > 0) continue;
+            if (!((pad.held(FaceButtons[slot]) && !pad.held(BeltButton)) || Tour) || hero.cooldowns[static_cast<size_t>(slot)] > 0) continue;
             seq_++;
             slot_ = static_cast<uint8_t>(slot);
             break;
@@ -147,10 +130,40 @@ private:
     uint16_t target_ = 0;
 };
 
+/// What R1 would do: talk to someone, or pick up the nearest thing in reach (gold needs no button).
+struct InReach {
+    int npc = -1, item = -1; // an index of npcs(), the id of a ground item
+
+    static InReach of(const Simulation& sim) {
+        InReach r;
+        const HeroState<S>& hero = sim.heroes()[Hero];
+        if (!hero.alive()) return r;
+        const Point at = Motion<S>::toPoint(hero.motion.position);
+        auto distance = [at](Point p) {
+            const int dx = std::abs(p.x - at.x), dy = std::abs(p.y - at.y);
+            return dx > 5000 || dy > 5000 ? INT32_MAX : dx * dx + dy * dy;
+        };
+        auto square = [](int v) { return v * v; };
+        if (sim.world().region(hero.motion.region).kind == RegionKind::Hub)
+            for (size_t i = 0; i < sim.npcs().size(); i++) {
+                const Npc& n = sim.npcs()[i];
+                if (n.vendor && distance(n.position) <= square(static_cast<int>(roundNum(sim.data().npcs()[static_cast<size_t>(n.def)].talkRange)))) r.npc = static_cast<int>(i);
+            }
+        int best = square(static_cast<int>(roundNum(sim.data().items().pickupRange)) + ItemTuning::PickupSlack);
+        for (const GroundItem& g : sim.groundItems())
+            if (g.region == hero.motion.region && g.item.kind != ItemKind::Gold && distance(g.position) < best) {
+                best = distance(g.position);
+                r.item = g.id;
+            }
+        return r;
+    }
+};
+
 /// Draws a region around the hero. Everything is relative to the hero: the GTE's coordinates are 16-bit.
 class View {
 public:
-    void load(const GameData& data) {
+    void load(const GameData& data, const psx::ItemLook& look) {
+        look_ = &look;
         characters_.load(data_models_begin, data);
         scenery_.load(data_scenery_begin);
         // Worked out once: it takes square roots.
@@ -164,6 +177,7 @@ public:
         const HeroState<S>& hero = sim.heroes()[Hero];
         const Region& region = sim.world().region(hero.motion.region);
         center_ = Motion<S>::toPoint(hero.motion.position);
+        labelCount_ = 0;
 
         scenery_.begin(region, center_, time_);
         for (const Portal& p : sim.world().portals())
@@ -177,9 +191,13 @@ public:
 
         psx::setWorldCamera();
         for (const GroundItem& g : sim.groundItems())
-            if (g.region == region.index) groundItem(screen, g, sim.data().items());
+            if (g.region == region.index) groundItem(screen, g);
         if (region.kind == RegionKind::Hub)
-            for (const Npc& n : sim.npcs()) npcs_.push_back(&n);
+            for (const Npc& n : sim.npcs()) {
+                npcs_.push_back(&n);
+                const NpcDef& def = sim.data().npcs()[static_cast<size_t>(n.def)];
+                if (def.showName && visible(n.position)) label(n.position, 230, def.displayName.c_str(), {240, 200, 120}, n.def, true);
+            }
 
         for (const Effect& e : sim.effects())
             if (e.region == region.index) effect(screen, e);
@@ -219,7 +237,45 @@ public:
         character(screen, {-2, heroCharacter(stats)}, center_, hero.motion.facing, !hero.alive(), hero.action, hero.actionSeq);
     }
 
+    /// The names of people and of what lies on the ground, those at the bottom first; others move up.
+    void drawLabels(psx::Screen& screen, InReach reach) {
+        std::sort(labels_, labels_ + labelCount_, [](const Label& a, const Label& b) { return a.at.y > b.at.y; });
+        for (int i = 0; i < labelCount_; i++) {
+            Label& l = labels_[i];
+            const bool chosen = l.person ? l.id == reach.npc : l.id == reach.item;
+            const psx::Line text = psx::Line() << (chosen ? "R1  " : "") << l.text;
+            l.width = screen.textWidth(text) + 6;
+            for (int k = 0, tries = 0; k < i && tries < 24; k++) {
+                const Label& o = labels_[k];
+                if (std::abs(o.at.x - l.at.x) * 2 >= o.width + l.width || std::abs(o.at.y - l.at.y) >= Label::Height + 2) continue;
+                l.at.y = static_cast<int16_t>(o.at.y - Label::Height - 2);
+                k = -1; // it may lie on another one now
+                tries++;
+            }
+            const int x = l.at.x - l.width / 2;
+            screen.text(l.at.x, l.at.y + 2, text, l.color, psx::Screen::Align::Center);
+            if (l.person) continue;
+            screen.bar(x, l.at.y, l.width, Label::Height, psx::style::Back);
+            if (chosen) screen.bar(x - 1, l.at.y - 1, l.width + 2, Label::Height + 2, psx::style::Rim);
+        }
+    }
+
 private:
+    struct Label {
+        static constexpr int Height = 12;
+        psx::gte::ScreenPoint at;
+        const char* text;
+        Rgb color;
+        int id, width;
+        bool person;
+    };
+    void label(Point p, int up, const char* text, Rgb color, int id, bool person) {
+        if (labelCount_ == static_cast<int>(sizeof labels_ / sizeof labels_[0])) return;
+        Label& l = labels_[labelCount_++];
+        l = {{}, text, color, id, 0, person};
+        psx::gte::project({static_cast<int16_t>(p.x - center_.x), static_cast<int16_t>(p.y - center_.y), static_cast<int16_t>(up), 0}, &l.at);
+        l.at.y = static_cast<int16_t>(std::min(l.at.y - Label::Height - 3, 164)); // not over the display
+    }
     bool visible(Point p) const { return psx::Scenery::visible(p.x - center_.x, p.y - center_.y, 100); }
     Rgb abilityColor(int ability) const {
         return ability >= 0 && ability < static_cast<int>(abilityColors_.size()) ? abilityColors_[static_cast<size_t>(ability)] : Rgb{255, 160, 80};
@@ -249,15 +305,13 @@ private:
     }
 
     /// A flat block in the base's colour, as on the PC (a little larger: it is a few pixels here).
-    void groundItem(psx::Screen& screen, const GroundItem& g, const ItemsDef& d) const {
+    void groundItem(psx::Screen& screen, const GroundItem& g) {
         if (!visible(g.position)) return;
-        Rgb color{150, 150, 150};
-        if (g.item.kind == ItemKind::Gold) color = {230, 185, 60};
-        else if (g.item.kind == ItemKind::Potion && g.item.base >= 0) color = psx::toRgb(d.potions[static_cast<size_t>(g.item.base)].color);
-        else if (g.item.base >= 0) color = psx::toRgb(d.bases[static_cast<size_t>(g.item.base)].color);
+        const Rgb color = look_->block(g.item);
         auto brighter = [](uint8_t v) { return static_cast<uint8_t>(std::min(255, v + 50)); };
         const Direction dir = directions.of(static_cast<Angle16>(g.id * 4096));
         screen.box(g.position.x - center_.x, g.position.y - center_.y, 0, 22, 14, 12, {brighter(color.r), brighter(color.g), brighter(color.b)}, dir.x, dir.y);
+        label(g.position, 0, g.item.name.c_str(), look_->text(g.item), g.id, false);
     }
 
     Point center_;
@@ -265,13 +319,16 @@ private:
     psx::Scenery scenery_;
     psx::Characters characters_;
     std::vector<const Npc*> npcs_;
+    const psx::ItemLook* look_ = nullptr;
+    Label labels_[16];
+    int labelCount_ = 0;
     std::vector<Rgb> abilityColors_, characterColors_;
 };
 
 /// Collects what the display shows.
 class HudState {
 public:
-    HudState(const Simulation& sim) : sim_(sim) {
+    HudState(const Simulation& sim, const psx::ItemLook& look) : sim_(sim), look_(look) {
         static constexpr char Buttons[] = {psx::font::Cross, psx::font::Square, psx::font::Circle, psx::font::Triangle};
         static_assert(MaxHeroSlots == psx::Hud::Slots);
         for (int i = 0; i < MaxHeroSlots; i++) {
@@ -286,7 +343,7 @@ public:
         state_.home = sim.data().hub().displayName.c_str();
     }
 
-    const psx::Hud::State& collect(uint16_t target, int tick) {
+    const psx::Hud::State& collect(uint16_t target, int tick, bool beltHeld) {
         const HeroState<S>& hero = sim_.heroes()[Hero];
         psx::Hud::State& s = state_;
         s.life = O::floorToInt(hero.attr.health);
@@ -306,6 +363,11 @@ public:
             s.slots[i].affordable = cost_[i] <= s.mana;
             s.slots[i].left = hero.cooldowns[n];
             s.slots[i].full = hero.cooldownTotal[n];
+        }
+        s.beltHeld = beltHeld;
+        for (size_t i = 0; i < static_cast<size_t>(psx::Hud::Slots) && i < hero.inv.belt.size(); i++) {
+            const BeltSlot& b = hero.inv.belt[i];
+            s.belt[i] = b.empty() ? psx::Hud::Potion{} : psx::Hud::Potion{look_.potion(b.potion), b.count};
         }
         const Region& region = sim_.world().region(hero.motion.region);
         if (region.index != region_) {
@@ -336,10 +398,31 @@ public:
 
 private:
     const Simulation& sim_;
+    const psx::ItemLook& look_;
     psx::Hud::State state_;
     int cost_[MaxHeroSlots] = {};
     int64_t xp_ = -1;
     int region_ = -1, arrived_ = 0;
+};
+
+uint32_t clock() { return static_cast<uint32_t>(VSync(-1)); }
+
+/// What the simulation tells the player.
+class Messages final : public bg::IMessageSender {
+public:
+    explicit Messages(psx::Hud& hud) : hud_(hud) {}
+    void sendMessage(int, std::span<const uint8_t> message) override {
+        if (message.size() < 3 || static_cast<ServerMessage>(message[0]) != ServerMessage::Feedback) return;
+        switch (static_cast<Feedback>(message[1])) {
+        case Feedback::BagFull: return hud_.say("No room for that", psx::style::Bad, clock());
+        case Feedback::NoGold: return hud_.say("Not enough gold", psx::style::Bad, clock());
+        case Feedback::LevelUp: return hud_.levelUp(message[2], clock());
+        default: break;
+        }
+    }
+
+private:
+    psx::Hud& hud_;
 };
 
 /// Average and worst over the last second.
@@ -418,13 +501,17 @@ int main() {
            static_cast<unsigned>(psx::heapPeak()));
 
     View view;
-    view.load(data);
+    psx::ItemLook look;
+    look.load(data);
+    view.load(data, look);
     Controls controls;
     psx::Hud hud;
-    HudState hudState(sim);
-    sim.onTickCompleted = [&hud, &data = data](int at, const GameEvents& events) {
-        for (const LevelGained& e : events.levels.all()) hud.levelUp(e.level, static_cast<uint32_t>(at));
-        for (const BossCredited& e : events.bosses.all()) hud.victory(data.characters()[static_cast<size_t>(e.boss)].displayName.c_str(), static_cast<uint32_t>(at));
+    HudState hudState(sim, look);
+    psx::Menus menus(sim, look);
+    Messages messages(hud);
+    sim.bindMessages(messages);
+    sim.onTickCompleted = [&hud, &data = data](int, const GameEvents& events) {
+        for (const BossCredited& e : events.bosses.all()) hud.victory(data.characters()[static_cast<size_t>(e.boss)].displayName.c_str(), clock());
     };
     bool timings = false;
     Meter ticks, draws, gpu;
@@ -441,12 +528,24 @@ int main() {
         const uint32_t busy = psx::Stopwatch::toMicroseconds(tickTime + drawTime);
         if (busy > 15000) halfRate = 30;
         else if (halfRate > 0 && busy < 14000) halfRate--;
-        const int due = halfRate > 0 ? 2 : 1;
-
         pad.poll();
+        if (menus.isOpen()) {
+            menus.update(pad);
+            if (!menus.isOpen()) pad.ignoreHeld();
+        } else if (pad.pressed(PAD_START)) {
+            menus.open(psx::Menus::Page::Inventory);
+        } else if (pad.pressed(UseButton)) {
+            const InReach reach = InReach::of(sim);
+            if (reach.npc >= 0) menus.openShop(reach.npc);
+            else if (reach.item >= 0) sim.request(Hero, {ClientMessage::PickUp, 0, static_cast<uint32_t>(reach.item)});
+        } else if (pad.held(BeltButton)) {
+            for (int i = 0; i < MaxHeroSlots; i++)
+                if (pad.pressed(FaceButtons[i])) sim.request(Hero, {ClientMessage::UsePotion, static_cast<uint8_t>(i), 0});
+        }
+        const int due = menus.isOpen() ? 0 : halfRate > 0 ? 2 : 1; // the game waits while one reads
         if (pad.everUsed()) sim.setGodMode(Hero, false);
         if (pad.pressed(PAD_L2)) timings = !timings;
-        if (pad.pressed(PAD_SELECT) || (Tour && tick >= tourUntil)) {
+        if ((pad.pressed(PAD_SELECT) && !menus.isOpen()) || (Tour && tick >= tourUntil)) {
             tourUntil = tick + 180;
             const int next = (sim.heroes()[Hero].motion.region + 1) % sim.world().regionCount();
             loading("Travelling...");
@@ -467,7 +566,13 @@ int main() {
         const Region& region = sim.world().region(hero.motion.region);
         int here = 0;
         for (const Enemy<S>& e : sim.enemies()) here += e.region == region.index && !e.dead ? 1 : 0;
-        hud.draw(screen, hudState.collect(controls.target(), tick), static_cast<uint32_t>(tick));
+        if (menus.isOpen()) {
+            hud.drawMessage(screen, 190, clock());
+            menus.draw(screen);
+        } else {
+            hud.draw(screen, hudState.collect(controls.target(), tick, pad.held(BeltButton)), clock());
+            view.drawLabels(screen, InReach::of(sim));
+        }
         if (timings)
             for (int i = 0; i < 3; i++) screen.text(16, 54 + 11 * i, lines[i]);
         drawTime = watch.elapsed();

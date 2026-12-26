@@ -2,40 +2,18 @@
 
 #include <algorithm>
 
+#include "style.hpp"
+
 namespace psx {
 
 namespace {
 
-// The PC's palette (ui_style.hpp), as display colours.
-constexpr Rgb Text{237, 230, 217}, Title{243, 224, 177}, Bad{243, 108, 90}, Gold{249, 224, 148}, Plain{243, 237, 224};
-constexpr Rgb Life{202, 52, 52}, Mana{81, 108, 210}, Experience{224, 202, 136}, Rim{158, 148, 128}, Back{16, 14, 14}, Black{0, 0, 0};
+using namespace style;
+constexpr Rgb Life{202, 52, 52}, Mana{81, 108, 210}, Experience{224, 202, 136};
 
 constexpr int Middle = Screen::Width / 2, Left = 16, Right = Screen::Width - 16; // a television hides the edges
 
 int part(int value, int of, int width) { return of <= 0 || value <= 0 ? 0 : std::clamp(static_cast<int>(static_cast<int64_t>(value) * width / of), 1, width); }
-
-/// printf is slow, and this is all it was needed for.
-class Line {
-public:
-    Line& operator<<(const char* s) {
-        while (*s != '\0' && length_ + 1 < static_cast<int>(sizeof text_)) text_[length_++] = *s++;
-        text_[length_] = '\0';
-        return *this;
-    }
-    Line& operator<<(int v) {
-        char digits[12];
-        int i = sizeof digits;
-        digits[--i] = '\0';
-        do digits[--i] = static_cast<char>('0' + v % 10);
-        while ((v /= 10) > 0);
-        return *this << (digits + i);
-    }
-    operator const char*() const { return text_; }
-
-private:
-    char text_[96] = "";
-    int length_ = 0;
-};
 
 /// The first thing drawn at a place is on top, so: the filling, then what is behind it.
 void bar(Screen& screen, int x, int y, int width, int height, int filled, Rgb color) {
@@ -49,8 +27,17 @@ void bar(Screen& screen, int x, int y, int width, int height, int filled, Rgb co
 void Hud::levelUp(int level, uint32_t now) {
     Line line;
     line << "You have reached level " << level;
-    std::copy_n(static_cast<const char*>(line), sizeof toast_ - 1, toast_);
+    say(line, Title, now);
+}
+
+void Hud::say(const char* message, Rgb color, uint32_t now) {
+    std::copy_n(static_cast<const char*>(Line() << message), sizeof toast_ - 1, toast_);
+    toastColor_ = color;
     toastUntil_ = now + 3 * 60;
+}
+
+void Hud::drawMessage(Screen& screen, int y, uint32_t now) const {
+    if (now < toastUntil_) screen.text(Middle, y, toast_, toastColor_, Screen::Align::Center);
 }
 
 void Hud::victory(const char* boss, uint32_t now) {
@@ -95,7 +82,7 @@ void Hud::draw(Screen& screen, const State& s, uint32_t now) const {
         line << "has been slain. A portal to " << s.home << " has opened.";
         screen.text(Middle, 100, line, Plain, Align::Center);
     }
-    if (now < toastUntil_) screen.text(Middle, 150, toast_, Title, Align::Center);
+    drawMessage(screen, 150, now);
 
     // The enemy.
     if (s.target != nullptr) {
@@ -119,6 +106,19 @@ void Hud::draw(Screen& screen, const State& s, uint32_t now) const {
     screen.text(Right, Top - 12, mana, Text, Align::Right);
     bar(screen, Left, Top, Width, Height, part(s.life, s.maxLife, Width), Life);
     bar(screen, Right - Width, Top, Width, Height, part(s.mana, s.maxMana, Width), Mana);
+
+    // The belt. L1 turns the buttons into its columns.
+    for (int i = 0; i < Slots; i++) {
+        constexpr int Size = 15;
+        const Potion& p = s.belt[i];
+        const int x = Right - Width + i * 21, y = Top - 32;
+        const char button[2] = {s.slots[i].button, '\0'};
+        if (s.beltHeld) screen.text(x + Size / 2 + 1, y + 3, button, p.count > 0 ? Title : Rim, Align::Center);
+        else if (p.count > 0) screen.text(x + Size / 2 + 1, y + 3, Line() << p.count, Text, Align::Center);
+        screen.bar(x, y, Size, 13, p.count > 0 ? p.color.shaded(s.beltHeld ? 60 : 89) : Back);
+        screen.bar(x - 1, y - 1, Size + 2, 15, s.beltHeld ? Chosen : Rim);
+        screen.bar(x - 2, y - 2, Size + 4, 17, Black);
+    }
 
     constexpr int Step = 31, First = Middle - (Slots * Step - 5) / 2;
     for (int i = 0; i < Slots; i++) slot(screen, s.slots[i], First + i * Step, 194);

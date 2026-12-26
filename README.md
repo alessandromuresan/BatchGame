@@ -139,6 +139,7 @@ cmake --build cpp/build-psx
 ```
 
 D-pad: walk. Cross: attack the nearest enemy. Square, Circle, Triangle: skills. Select: next region.
+R1: pick up, talk. L1 and one of the four: drink from the belt. Start: items and character.
 L2: timings and memory on the screen.
 Until a button is pressed the hero cannot die. `-DANDESITE_TOUR=ON` makes a disc that plays by itself,
 three seconds in every region, and logs the timings to the debug console.
@@ -166,6 +167,9 @@ three seconds in every region, and logs the timings to the debug console.
   their cooldowns, the boss's life or that of the enemy an attack would go to, and messages. Wounded
   enemies also have a small bar over them, as a pad has no pointer to ask with. `tools/psx_font.py`
   turns the engine's font (`engine/src/font.cpp`) into `models/font.bin`; run it after changing a letter.
+- **Menus.** `src/menus.cpp` has the inventory, the character and the shop, with a cursor in place of the
+  pointer. The game stands still while one is open; what they ask for goes to the simulation as the same
+  requests (`ClientRequest`) the PC sends.
 - The disc runs at 60 frames a second, or at a steady 30 (two ticks each) when a frame needs longer.
 - The tuning JSON is embedded in the executable; `GameData::parse` reads it without a file system.
 
