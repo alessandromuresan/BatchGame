@@ -5,6 +5,7 @@
 #include <iterator>
 
 #include "model_format.hpp"
+#include "scenery_format.hpp"
 #include <doctest/doctest.h>
 
 #include <cmath>
@@ -219,4 +220,34 @@ TEST_CASE("the PlayStation's characters are complete, small, and move like the P
         }
     }
     for (const std::vector<float>& perJoint : worst) CHECK(*std::min_element(perJoint.begin(), perJoint.end()) < 0.005f);
+}
+
+TEST_CASE("the PlayStation's scenery has every prop, in the renderer's order, and its textures") {
+    auto read = [](const char* name) {
+        std::ifstream in(std::string(ANDESITE_PSX_MODELS_DIR) + "/" + name, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    CHECK(read("textures.bin").size() == psx::scenery::TextureBytes);
+
+    const std::string bytes = read("scenery.bin");
+    REQUIRE(bytes.size() > sizeof(psx::model::Header));
+    std::vector<uint32_t> aligned((bytes.size() + 3) / 4);
+    std::memcpy(aligned.data(), bytes.data(), bytes.size());
+    const psx::model::File file(aligned.data());
+    REQUIRE(file.valid());
+    REQUIRE(file.header().bytes == bytes.size());
+    REQUIRE(file.header().models == psx::scenery::Models);
+    for (int i = 0; i < psx::scenery::Models; i++) {
+        CAPTURE(psx::scenery::ModelNames[i]);
+        CHECK(file.findModel(psx::scenery::ModelNames[i]) == i);
+        const psx::model::Entry& m = *file.model(i);
+        CHECK(m.extra <= 40); // faces
+        const psx::model::Group* g = file.groups(m);
+        for (int n = 0; n < m.count; n++, g = psx::model::File::next(*g)) {
+            CHECK(g->bone < psx::scenery::Materials);
+            REQUIRE(g->vertexTriples * 3 <= 126); // the scratch space on the PlayStation
+            for (int f = 0; f < g->faces; f++)
+                for (uint8_t corner : psx::model::File::faces(*g)[f].corner) REQUIRE(corner < g->vertexTriples * 3);
+        }
+    }
 }

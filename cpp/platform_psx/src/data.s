@@ -21,3 +21,9 @@ file data_sounds, "sounds.json"
 .section .rodata.models, "a"
 .balign 4
 file data_models, "characters.bin"
+
+# The props and the textures (tools/psx_scenery.py).
+.balign 4
+file data_scenery, "scenery.bin"
+.balign 4
+file data_textures, "textures.bin"

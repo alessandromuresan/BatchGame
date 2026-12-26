@@ -53,22 +53,21 @@ inline void setLightDirection(int32_t x, int32_t y, int32_t z) {
     setControl<8>((static_cast<uint32_t>(x) & 0xFFFF) | (static_cast<uint32_t>(y) << 16));
     setControl<9>(static_cast<uint32_t>(z) & 0xFFFF);
 }
-/// White, 4096 = full strength. Switches the other two lights off.
-inline void setLightColor(int32_t strength) {
-    const uint32_t s = static_cast<uint32_t>(strength) & 0xFFFF;
+/// 4096 = full strength. Switches the other two lights off.
+inline void setLightColor(int32_t r, int32_t g, int32_t b) {
     setControl<10>(0);
     setControl<11>(0);
     setControl<12>(0);
-    setControl<16>(s); // red from light 1, 2
-    setControl<17>(s << 16); // red from 3, green from 1
+    setControl<16>(static_cast<uint32_t>(r) & 0xFFFF); // red from light 1, 2
+    setControl<17>(static_cast<uint32_t>(g) << 16); // red from 3, green from 1
     setControl<18>(0);
-    setControl<19>(s); // blue from 1, 2
+    setControl<19>(static_cast<uint32_t>(b) & 0xFFFF); // blue from 1, 2
     setControl<20>(0);
 }
-inline void setAmbient(int32_t strength) {
-    setControl<13>(static_cast<uint32_t>(strength));
-    setControl<14>(static_cast<uint32_t>(strength));
-    setControl<15>(static_cast<uint32_t>(strength));
+inline void setAmbient(int32_t r, int32_t g, int32_t b) {
+    setControl<13>(static_cast<uint32_t>(r));
+    setControl<14>(static_cast<uint32_t>(g));
+    setControl<15>(static_cast<uint32_t>(b));
 }
 
 /// The camera matrix times a vector (MVMVA), 4096 = 1; plus the camera's translation if asked for.

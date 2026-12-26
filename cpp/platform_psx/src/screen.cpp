@@ -2,6 +2,21 @@
 
 namespace psx {
 
+namespace {
+
+/// Video memory right of the two frames: the textures' page and, below it, their colours.
+constexpr int PageX = 640, PageY = 0, ColorsX = 640, ColorsY = 256;
+
+/// 1 KB of memory inside the CPU: as fast as a register, almost.
+struct FastMemory {
+    gte::ScreenPoint points[126];
+    uint16_t depths[126];
+};
+static_assert(sizeof(FastMemory) <= 1024);
+FastMemory& fast() { return *reinterpret_cast<FastMemory*>(0x1F800000); }
+
+} // namespace
+
 void Screen::open() {
     ResetGraph(0);
     SetVideoMode(MODE_NTSC); // 60 frames a second, the simulation's tick rate, on any console
@@ -11,6 +26,7 @@ void Screen::open() {
         SetDefDrawEnv(&b.draw, 0, i == 0 ? Height : 0, Width, Height);
         setRGB0(&b.draw, 8, 8, 16);
         b.draw.isbg = 1;
+        b.draw.dtd = 1; // dithered: 15-bit colour shows its steps
     }
     FntLoad(960, 0);
     gte::enable();
@@ -35,27 +51,67 @@ void Screen::endFrame() {
     current_ ^= 1;
 }
 
+void Screen::loadTextures(const void* page) {
+    const RECT pixels = {PageX, PageY, 64, 256}, colors = {ColorsX, ColorsY, 16, 1};
+    const auto* words = static_cast<const uint32_t*>(page);
+    LoadImage(&pixels, words);
+    DrawSync(0);
+    LoadImage(&colors, words + 64 * 256 / 2);
+    DrawSync(0);
+}
+
+/// Entirely off one side: the GPU would clip it, after we paid for it.
+bool Screen::outside(const gte::ScreenPoint& a, const gte::ScreenPoint& b, const gte::ScreenPoint& c, const gte::ScreenPoint& d) {
+    return (a.x < 0 && b.x < 0 && c.x < 0 && d.x < 0) || (a.y < 0 && b.y < 0 && c.y < 0 && d.y < 0) ||
+           (a.x >= Width && b.x >= Width && c.x >= Width && d.x >= Width) || (a.y >= Height && b.y >= Height && c.y >= Height && d.y >= Height);
+}
+
+void Screen::textured(const Corner& a, const Corner& b, const Corner& c, const Corner& d, int depth) {
+    if (outside(a.at, b.at, c.at, d.at)) return;
+    POLY_GT4* p = allocate<POLY_GT4>();
+    if (p == nullptr) return;
+    // As the words it is made of: colour, position, texel (with the colours' and the page's address) per corner.
+    auto* w = reinterpret_cast<uint32_t*>(p);
+    auto at = [](const Corner& k) { return *reinterpret_cast<const uint32_t*>(&k.at); };
+    auto texel = [](const Corner& k) { return static_cast<uint32_t>(k.u) | static_cast<uint32_t>(k.v) << 8; };
+    w[1] = a.color | 0x3C000000;
+    w[2] = at(a);
+    w[3] = texel(a) | static_cast<uint32_t>(getClut(ColorsX, ColorsY)) << 16;
+    w[4] = b.color;
+    w[5] = at(b);
+    w[6] = texel(b) | static_cast<uint32_t>(getTPage(0, 0, PageX, PageY)) << 16;
+    w[7] = c.color;
+    w[8] = at(c);
+    w[9] = texel(c);
+    w[10] = d.color;
+    w[11] = at(d);
+    w[12] = texel(d);
+    uint32_t& slot = buffers_[current_].order[slotOf(depth)];
+    w[0] = (slot & 0xFFFFFF) | 12u << 24;
+    slot = (slot & 0xFF000000) | (reinterpret_cast<uint32_t>(w) & 0xFFFFFF);
+}
+
+void Screen::blended(const gte::ScreenPoint (&at)[3], const uint32_t (&color)[3], int depth) {
+    POLY_G3* p = allocate<POLY_G3>();
+    if (p == nullptr) return;
+    auto* w = reinterpret_cast<uint32_t*>(p);
+    for (int i = 0; i < 3; i++) {
+        w[1 + 2 * i] = color[i] | (i == 0 ? 0x30000000 : 0);
+        w[2 + 2 * i] = *reinterpret_cast<const uint32_t*>(&at[i]);
+    }
+    uint32_t& slot = buffers_[current_].order[slotOf(depth)];
+    w[0] = (slot & 0xFFFFFF) | 6u << 24;
+    slot = (slot & 0xFF000000) | (reinterpret_cast<uint32_t>(w) & 0xFFFFFF);
+}
+
 void Screen::quad(const gte::ScreenPoint& a, const gte::ScreenPoint& b, const gte::ScreenPoint& c, const gte::ScreenPoint& d, Rgb color, int slot) {
-    // Entirely off one side (the GPU would clip it, after we paid for it).
-    if (a.x < 0 && b.x < 0 && c.x < 0 && d.x < 0) return;
-    if (a.y < 0 && b.y < 0 && c.y < 0 && d.y < 0) return;
-    if (a.x >= Width && b.x >= Width && c.x >= Width && d.x >= Width) return;
-    if (a.y >= Height && b.y >= Height && c.y >= Height && d.y >= Height) return;
+    if (outside(a, b, c, d)) return;
     POLY_F4* p = allocate<POLY_F4>();
     if (p == nullptr) return;
     setPolyF4(p);
     setRGB0(p, color.r, color.g, color.b);
     setXY4(p, a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y);
     addPrim(&buffers_[current_].order[slot], p);
-}
-
-void Screen::ground(int x0, int y0, int x1, int y1, Rgb color) {
-    auto s = [](int v) { return static_cast<int16_t>(v); };
-    const gte::Vertex v[4] = {{s(x0), s(y0), 0, 0}, {s(x1), s(y0), 0, 0}, {s(x0), s(y1), 0, 0}, {s(x1), s(y1), 0, 0}};
-    gte::ScreenPoint p[4];
-    gte::project3(v, p);
-    if (gte::project(v[3], &p[3]) == 0) return;
-    quad(p[0], p[1], p[2], p[3], color, Depths - 1);
 }
 
 void Screen::box(int x, int y, int bottom, int halfX, int halfY, int height, Rgb color, int dirX, int dirY) {
@@ -76,7 +132,7 @@ void Screen::box(int x, int y, int bottom, int halfX, int halfY, int height, Rgb
     gte::ScreenPoint foot;
     const int32_t depth = gte::project(v[8], &foot);
     if (depth < 64) return;
-    const int slot = depth / 4 < Depths - 2 ? depth / 4 : Depths - 2;
+    const int slot = slotOf(depth);
     for (int i = 0; i < 4; i++) {
         const int j = (i + 1) & 3;
         // Sides facing away from the camera wind the other way on the screen.
@@ -87,7 +143,9 @@ void Screen::box(int x, int y, int bottom, int halfX, int halfY, int height, Rgb
     quad(p[4], p[5], p[7], p[6], color, slot);
 }
 
-void Screen::group(const model::Group& group, gte::ScreenPoint* points, uint16_t* depths) {
+void Screen::group(const model::Group& group, bool flat) {
+    gte::ScreenPoint* const points = fast().points;
+    uint16_t* const depths = fast().depths;
     const model::Vertex* v = model::File::vertices(group);
     for (int i = 0; i < group.vertexTriples; i++) gte::projectTriple(v + 3 * i, points + 3 * i, depths + 3 * i);
     if (bytesUsed() + group.faces * sizeof(POLY_F4) > PrimitiveBytes) {
@@ -103,7 +161,7 @@ void Screen::group(const model::Group& group, gte::ScreenPoint* points, uint16_t
         // The zigzag's first three corners turn the same way as the face.
         if (gte::winding(points[ia], points[ib], points[ic]) >= 0) continue;
         // A triangle's last corner counts twice: close enough for sorting.
-        const unsigned slot = static_cast<unsigned>(depths[ia] + depths[ib] + depths[ic] + depths[id]) >> 4;
+        const unsigned slot = flat ? Depths - 2 : static_cast<unsigned>(depths[ia] + depths[ib] + depths[ic] + depths[id]) >> 4;
         if (slot - 1 >= Depths - 2) continue;
         const bool quad = f->code == 0x28;
         // The primitive as the words it is made of: link, colour and command, corners.

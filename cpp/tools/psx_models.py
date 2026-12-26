@@ -397,6 +397,10 @@ def pack_model(parts, bones):
         for color, v, faces in items:
             rgb = [int(color.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)]
             for f in faces:
+                if len(f) == 4:
+                    # The renderer tells front from back by the first triangle (0 1 3): never the one
+                    # at a pointed end, which can shrink to nothing on the screen.
+                    f = max((f[r:] + f[:r] for r in range(4)), key=lambda q: round(area(v, [[q[0], q[1], q[3]]]), 9))
                 ids = []
                 for i in f:
                     p = tuple(clamp16(c * UNITS) for c in v[i])

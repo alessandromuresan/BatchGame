@@ -130,7 +130,7 @@ Tested with MinGW-w64 GCC 12.2 (everything) and MSVC 19.52 (engine, game and tes
 ### PlayStation 1 (`cpp/platform_psx/`)
 
 A test disc that runs the real Andesite simulation on a PlayStation 1, with low-poly animated
-characters in a world of boxes, and shows how long a tick takes and how much memory is used. It needs [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK)
+characters and scenery, and shows how long a tick takes and how much memory is used. It needs [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK)
 0.24 (its release includes the compiler), and makes `andesite.bin` and `andesite.cue`:
 
 ```sh
@@ -153,6 +153,11 @@ three seconds in every region, and logs the timings to the debug console.
   treat it: `"keep": true`, `"drop": true`, or a field to replace.
 - `src/characters.cpp` picks the clips by the PC's rules, blends between keys, and draws with the
   geometry coprocessor: one matrix and one light direction per bone, flat-shaded quads and triangles.
+- **Scenery.** `tools/psx_scenery.py` builds the props (5 to 40 faces each) and four 128x128 4-bit
+  textures into `models/scenery.bin` and `models/textures.bin`; the PC still builds its own from basic
+  shapes. `src/scenery.cpp` draws them, tinted with each region's theme. Floors and walls are tiles of
+  500 uu, lit at their corners by the hero's light, the torches and the portals. As the camera looks
+  one way only, the two walls nearest to it are left out: they would hide the hero.
 - The disc runs at 60 frames a second, or at a steady 30 (two ticks each) when a frame needs longer.
 - The tuning JSON is embedded in the executable; `GameData::parse` reads it without a file system.
 

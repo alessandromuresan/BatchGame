@@ -1,6 +1,6 @@
 // Andesite Sun on the PlayStation 1: the test disc. The real simulation, called directly, with
-// one region in memory; low-poly characters in a world of boxes. It shows how long a tick takes
-// and how much memory is used.
+// one region in memory; low-poly characters and scenery. It shows how long a tick takes and how
+// much memory is used.
 //
 //   d-pad                          walk
 //   Cross                          primary attack (the nearest enemy)
@@ -16,8 +16,11 @@
 #include <vector>
 
 #include "andesite/simulation.hpp"
+#include "camera.hpp"
 #include "characters.hpp"
+#include "directions.hpp"
 #include "runtime.hpp"
+#include "scenery.hpp"
 #include "screen.hpp"
 
 #define TUNING(name) extern "C" const char name##_begin[], name##_end[];
@@ -30,6 +33,8 @@ TUNING(data_npcs)
 TUNING(data_demo)
 TUNING(data_sounds)
 TUNING(data_models)
+TUNING(data_scenery)
+TUNING(data_textures)
 #undef TUNING
 
 namespace {
@@ -38,6 +43,8 @@ using namespace andesite;
 using S = bg::Fixed12;
 using O = bg::ScalarOps<S>;
 using Simulation = GameSimulation<S>;
+using psx::Direction;
+using psx::directions;
 using psx::Rgb;
 
 #if defined(ANDESITE_TOUR)
@@ -47,32 +54,6 @@ constexpr bool Tour = false;
 #endif
 constexpr uint32_t WorldSeed = 1337;
 constexpr int Hero = 0;
-constexpr int SightRadius = 1500; // the camera sees about 1200 uu around the hero
-
-/// The tuning's colours are linear light: the square root is close enough to what a screen wants.
-Rgb toRgb(const Color& c) {
-    auto part = [](const Num& v) { return static_cast<uint8_t>(std::clamp<int64_t>(static_cast<int64_t>(bg::isqrt64(static_cast<uint64_t>(std::max<int64_t>(0, v.num) * 65025 / v.den))), 0, 255)); };
-    return {part(c.r), part(c.g), part(c.b)};
-}
-
-/// Directions for drawing, from a table: the simulation's sine is exact but slow.
-struct Direction {
-    int x, y; // 4096 = 1
-};
-class Directions {
-public:
-    void build() {
-        for (int i = 0; i < 256; i++) sine_[i] = static_cast<int16_t>(O::sin(O::divInt(O::mulInt(O::pi(), i), 128)).raw);
-    }
-    Direction of(Angle16 angle) const {
-        const unsigned i = (angle + 128u) >> 8;
-        return {sine_[(i + 64) & 255], sine_[i & 255]};
-    }
-
-private:
-    int16_t sine_[256];
-};
-Directions directions;
 
 class Pad {
 public:
@@ -161,35 +142,28 @@ private:
 /// Draws a region around the hero. Everything is relative to the hero: the GTE's coordinates are 16-bit.
 class View {
 public:
-    static void setCamera() {
-        // The PC version's camera: looking along (1, 1), 55 degrees down, 1600 uu away.
-        psx::gte::setCamera({{{-2896, 2896, 0}, {-2373, -2373, -2349}, {1661, 1661, -3355}}}, 0, 0, 1600);
-    }
-
-    void load(const void* models, const GameData& data) {
-        characters_.load(models, data);
-        psx::Characters::setLights();
+    void load(const GameData& data) {
+        characters_.load(data_models_begin, data);
+        scenery_.load(data_scenery_begin);
     }
 
     /// `ticks`: how many the simulation ran since the last frame.
     void draw(psx::Screen& screen, const Simulation& sim, int ticks) {
-        setCamera();
-        characters_.beginFrame(ticks);
+        time_ += static_cast<uint32_t>(ticks);
         const HeroState<S>& hero = sim.heroes()[Hero];
         const Region& region = sim.world().region(hero.motion.region);
         center_ = Motion<S>::toPoint(hero.motion.position);
 
-        if (region.kind == RegionKind::Hub) hub(screen, region);
-        else area(screen, region);
-
-        const Rgb obstacle = toRgb(region.theme.obstacleColor);
-        for (const Circle& b : region.blockers) put(screen, b.center, b.radius * 7 / 8, 120, obstacle);
+        scenery_.begin(region, center_, time_);
         for (const Portal& p : sim.world().portals())
-            if (p.region == region.index) put(screen, p.position, 60, 260, p.sealed ? Rgb{70, 70, 70} : toRgb(p.color));
+            if (p.region == region.index) scenery_.addPortal(p.position, p.sealed ? Color{} : p.color, p.sealed);
         for (const TownPortal& p : sim.townPortals())
-            if (p.region == region.index) put(screen, p.position, 60, 260, {80, 140, 255});
+            if (p.region == region.index) scenery_.addPortal(p.position, {{10, 100}, {40, 100}, {120, 100}, {1, 1}}, false);
+        scenery_.draw(screen);
+
+        psx::setWorldCamera();
         for (const GroundItem& g : sim.groundItems())
-            if (g.region == region.index) put(screen, g.position, 18, 18, {240, 210, 60});
+            if (g.region == region.index) groundItem(screen, g, sim.data().items());
         if (region.kind == RegionKind::Hub)
             for (const Npc& n : sim.npcs()) npcs_.push_back(&n);
 
@@ -203,6 +177,7 @@ public:
             if (p.region == region.index) put(screen, Motion<S>::toPoint(p.position), 16, 32, {255, 150, 40}, 90);
 
         // Characters last: drawing them takes the camera over.
+        characters_.beginFrame(ticks);
         const auto& stats = sim.data().characters();
         for (const Npc* n : npcs_) {
             const NpcDef& def = sim.data().npcs()[static_cast<size_t>(n->def)];
@@ -218,13 +193,7 @@ public:
     }
 
 private:
-    /// Whether something this far around a point can be on the screen: what the camera sees of the
-    /// ground is a trapezoid, wider away from it (margins for height included).
-    bool visible(Point p, int size = 100) const {
-        const int dx = p.x - center_.x, dy = p.y - center_.y;
-        const int ahead = (dx + dy) * 181 >> 8, right = (dy - dx) * 181 >> 8;
-        return ahead > -950 - size && ahead < 820 + size && std::abs(right) < 720 + size + (ahead * 61 >> 8);
-    }
+    bool visible(Point p) const { return psx::Scenery::visible(p.x - center_.x, p.y - center_.y, 100); }
     void put(psx::Screen& screen, Point p, int half, int height, Rgb color, int bottom = 0) const {
         if (visible(p)) screen.box(p.x - center_.x, p.y - center_.y, bottom, half, half, height, color);
     }
@@ -242,54 +211,21 @@ private:
         return 0;
     }
 
-    void hub(psx::Screen& screen, const Region& region) const {
-        constexpr int Tile = 500;
-        const Rgb floor = toRgb(region.theme.floorColor);
-        for (int y = std::max(0, (center_.y - SightRadius) / Tile); y * Tile < std::min(region.height, center_.y + SightRadius); y++)
-            for (int x = std::max(0, (center_.x - SightRadius) / Tile); x * Tile < std::min(region.width, center_.x + SightRadius); x++)
-                tile(screen, x, y, Tile, floor);
-        const Rgb wall = toRgb(region.theme.wallColor);
-        for (int i = 0; i < 48; i++) {
-            const Direction dir = directions.of(static_cast<Angle16>(i * 65536 / 48));
-            const Point p{region.ringCenter.x + (region.ringRadius * dir.x >> 12), region.ringCenter.y + (region.ringRadius * dir.y >> 12)};
-            if (visible(p, 250)) screen.box(p.x - center_.x, p.y - center_.y, 0, 50, 230, 300, wall, dir.x, dir.y);
-        }
-    }
-
-    void area(psx::Screen& screen, const Region& region) const {
-        const auto& grid = region.layout.grid;
-        const int cell = region.layout.cellSize;
-        const Rgb floor = toRgb(region.theme.floorColor), wall = toRgb(region.theme.wallColor);
-        const int x0 = std::max(0, (center_.x - SightRadius) / cell), x1 = std::min(grid.width - 1, (center_.x + SightRadius) / cell);
-        const int y0 = std::max(0, (center_.y - SightRadius) / cell), y1 = std::min(grid.height - 1, (center_.y + SightRadius) / cell);
-        constexpr int Thickness = 50, WallHeight = 300;
-        // Pieces of 500 uu: a long wall has no single depth to sort by.
-        const int pieces = std::max(1, cell / 500), piece = cell / pieces;
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++) {
-                if (!grid.isOpen(x, y)) continue;
-                for (int i = 0; i < pieces * pieces; i++) tile(screen, x * pieces + i % pieces, y * pieces + i / pieces, piece, floor);
-                for (int i = 0; i < pieces; i++) {
-                    const int along = piece * i + piece / 2;
-                    auto wallAt = [&](int offX, int offY, int halfX, int halfY, int height) {
-                        const Point p{x * cell + offX, y * cell + offY};
-                        if (visible(p, piece / 2)) screen.box(p.x - center_.x, p.y - center_.y, 0, halfX, halfY, height, wall);
-                    };
-                    // The two walls nearest the camera are left out: they would hide the hero.
-                    if (!grid.isOpen(x + 1, y)) wallAt(cell + Thickness, along, Thickness, piece / 2, WallHeight);
-                    if (!grid.isOpen(x, y + 1)) wallAt(along, cell + Thickness, piece / 2, Thickness, WallHeight);
-                    if (!grid.isOpen(x - 1, y)) wallAt(-Thickness, along, Thickness, piece / 2, 30);
-                    if (!grid.isOpen(x, y - 1)) wallAt(along, -Thickness, piece / 2, Thickness, 30);
-                }
-            }
-    }
-    void tile(psx::Screen& screen, int x, int y, int size, Rgb color) const {
-        if (!visible({x * size + size / 2, y * size + size / 2}, size * 3 / 4)) return;
-        const int left = x * size - center_.x, top = y * size - center_.y;
-        screen.ground(left, top, left + size, top + size, (x + y) % 2 == 0 ? color : color.shaded(112));
+    /// A flat block in the base's colour, as on the PC (a little larger: it is a few pixels here).
+    void groundItem(psx::Screen& screen, const GroundItem& g, const ItemsDef& d) const {
+        if (!visible(g.position)) return;
+        Rgb color{150, 150, 150};
+        if (g.item.kind == ItemKind::Gold) color = {230, 185, 60};
+        else if (g.item.kind == ItemKind::Potion && g.item.base >= 0) color = psx::toRgb(d.potions[static_cast<size_t>(g.item.base)].color);
+        else if (g.item.base >= 0) color = psx::toRgb(d.bases[static_cast<size_t>(g.item.base)].color);
+        auto brighter = [](uint8_t v) { return static_cast<uint8_t>(std::min(255, v + 50)); };
+        const Direction dir = directions.of(static_cast<Angle16>(g.id * 4096));
+        screen.box(g.position.x - center_.x, g.position.y - center_.y, 0, 22, 14, 12, {brighter(color.r), brighter(color.g), brighter(color.b)}, dir.x, dir.y);
     }
 
     Point center_;
+    uint32_t time_ = 0;
+    psx::Scenery scenery_;
     psx::Characters characters_;
     std::vector<const Npc*> npcs_;
 };
@@ -333,6 +269,7 @@ void loading(const char* what) {
 
 int main() {
     screen.open();
+    screen.loadTextures(data_textures_begin);
     psx::Stopwatch::setup();
     pad.open();
     directions.build();
@@ -368,7 +305,7 @@ int main() {
            static_cast<unsigned>(psx::heapPeak()));
 
     View view;
-    view.load(data_models_begin, data);
+    view.load(data);
     Controls controls;
     Meter ticks, draws;
     int tick = 0, frames = 0, framesPerSecond = 0, tourUntil = 180;

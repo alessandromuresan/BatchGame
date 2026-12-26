@@ -29,13 +29,25 @@ public:
     /// Shows the previous frame and starts drawing this one. Waits for the GPU and the vertical blank.
     void endFrame();
 
-    /// A flat rectangle on the ground, under everything else.
-    void ground(int x0, int y0, int x1, int y1, Rgb color);
+    /// Puts the 256 x 256 page of 4-bit textures and, after it, its 16 colours into video memory.
+    void loadTextures(const void* page);
+    /// A corner of a textured surface: where, its colour (r | g << 8 | b << 16, 128 = as the texture) and its texel.
+    struct Corner {
+        gte::ScreenPoint at;
+        uint32_t color;
+        uint8_t u, v;
+    };
+    /// In a zigzag: 0 1 2, 1 2 3. `depth` is the GTE's, or one of the two below.
+    void textured(const Corner& a, const Corner& b, const Corner& c, const Corner& d, int depth);
+    /// A triangle with a colour (as above) at each corner.
+    void blended(const gte::ScreenPoint (&at)[3], const uint32_t (&color)[3], int depth);
+    static constexpr int Ground = 0xFFFF; // under everything
+    static constexpr int OnGround = 0xFFFE;
+
     /// A box standing at `bottom`: half sizes along its own axes, `dirX/dirY` = its x axis (4096 = 1).
     void box(int x, int y, int bottom, int halfX, int halfY, int height, Rgb color, int dirX = 4096, int dirY = 0);
-    /// One bone's part of a character, with the camera and the light set for it. `points` and
-    /// `depths` are scratch space for its vertices.
-    void group(const model::Group& group, gte::ScreenPoint* points, uint16_t* depths);
+    /// One rigid part of a model, with the camera and the lights set for it. `flat`: lying on the ground.
+    void group(const model::Group& group, bool flat = false);
     void text(int x, int y, const char* s);
     void bar(int x, int y, int width, int height, Rgb color);
 
@@ -52,6 +64,11 @@ private:
         uint8_t primitives[PrimitiveBytes];
     };
 
+    static int slotOf(int depth) {
+        if (depth >= OnGround) return Depths - (depth == Ground ? 1 : 2);
+        return depth / 4 < Depths - 3 ? depth / 4 : Depths - 3;
+    }
+    static bool outside(const gte::ScreenPoint& a, const gte::ScreenPoint& b, const gte::ScreenPoint& c, const gte::ScreenPoint& d);
     void quad(const gte::ScreenPoint& a, const gte::ScreenPoint& b, const gte::ScreenPoint& c, const gte::ScreenPoint& d, Rgb color, int slot);
     template <class P>
     P* allocate() {

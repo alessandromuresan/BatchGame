@@ -31,8 +31,6 @@ public:
     /// Advances the character's animation and draws it. False if it has no model.
     bool draw(Screen& screen, const Body& body);
 
-    static void setLights();
-
 private:
     static constexpr int Actions = 12;
     enum Motion { Idle = Actions, Move, Run, Motions };

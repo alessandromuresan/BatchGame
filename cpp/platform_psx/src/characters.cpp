@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 
+#include "camera.hpp"
 #include "runtime.hpp"
 
 namespace psx {
@@ -10,20 +11,6 @@ namespace psx {
 using andesite::Action;
 
 namespace {
-
-/// The camera as in View::setCamera, but for (x, up, y): the order the models use.
-constexpr int Camera[3][3] = {{-2896, 0, 2896}, {-2373, -2349, -2373}, {1661, -3355, 1661}};
-constexpr int CameraDistance = 1600;
-/// Towards the light, in the same order, 4096 = 1: above, a little to the left of the camera.
-constexpr int Light[3] = {-1200, 3750, -1100};
-
-/// 1 KB of memory inside the CPU: as fast as a register, almost.
-struct FastMemory {
-    gte::ScreenPoint points[126];
-    uint16_t depths[126];
-};
-static_assert(sizeof(FastMemory) <= 1024);
-FastMemory& fast() { return *reinterpret_cast<FastMemory*>(0x1F800000); }
 
 /// Between two keys of a bone (`w` of 4096 towards b): the rotation's columns (4096 = 1), then the translation.
 /// Neighbouring keys' quaternions always have the same sign: the tool sees to it.
@@ -57,11 +44,6 @@ struct Placed {
 
 } // namespace
 
-void Characters::setLights() {
-    gte::setLightColor(3000);
-    gte::setAmbient(1900);
-}
-
 void Characters::load(const void* data, const andesite::GameData& game) {
     file_ = model::File(data);
     if (!file_.valid() || file_.header().bones > 20) halt("BAD MODEL FILE");
@@ -92,6 +74,9 @@ void Characters::load(const void* data, const andesite::GameData& game) {
 }
 
 void Characters::beginFrame(int ticks) {
+    // The scenery uses lights of its own.
+    gte::setLightColor(3000, 3000, 3000);
+    gte::setAmbient(1900, 1900, 1900);
     frame_++;
     ticks_ = ticks;
 }
@@ -226,7 +211,7 @@ bool Characters::draw(Screen& screen, const Body& body) {
         const Placed& p = placed[g];
         gte::setCamera(p.matrix, p.move[0], p.move[1], p.move[2]);
         gte::setLightDirection(p.light[0], p.light[1], p.light[2]);
-        screen.group(*group, fast().points, fast().depths);
+        screen.group(*group);
     }
     return true;
 }
