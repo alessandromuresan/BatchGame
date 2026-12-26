@@ -137,6 +137,20 @@ struct Surface {
     float specular = 0.5f; // reflectance at normal incidence is 0.08 * specular
     float metallic = 0;
     bool castsShadow = true; // only opaque draws ever do
+    /// From IRenderer::uploadSurfaceTexture (0: none), multiplied into the colour with one half as 1.
+    /// Laid over the world: floors from above, walls along their length, repeating every
+    /// `textureSize` world units.
+    uint32_t texture = 0;
+    float textureSize = 1000;
+};
+
+/// How triangles become pixels: the habits of the first PlayStation, each on its own.
+struct RasterStyle {
+    bool surfaceTextures = true;  // off: plain colours
+    bool nearestTextures = false; // no texture filtering
+    bool affineTextures = false;  // texture coordinates without perspective correction
+    bool snapVertices = false;    // corners on whole pixels of a SnapLines high screen
+    static constexpr int SnapLines = 240;
 };
 
 /// A scene lit the way UE lights it: its default lit shading (Lambert diffuse, GGX specular), a
@@ -176,7 +190,8 @@ float encodeSrgb(float linear);
 
 /// Unit primitives; place them with a model matrix.
 namespace meshes {
-MeshData box();                                  // -0.5..0.5 on every axis
+/// -0.5..0.5 on every axis; each face is `pieces` x `pieces` quads.
+MeshData box(int pieces = 1);
 MeshData cylinder(int segments = 32);            // radius 1 around +Y, from y = 0 to y = 1, capped
 MeshData sphere(int stacks = 12, int slices = 18); // radius 1, centred
 } // namespace meshes

@@ -8,7 +8,8 @@ format of characters.bin (model_format.hpp) without clips; a group's "bone" is i
 takes one of the region's colours or keeps its own (scenery_format.hpp).
 
 The textures are four 128 x 128 greyscale ones, 4 bits a pixel, side by side in one 256 x 256 page. They
-repeat seamlessly and are tinted by the region's colours.
+repeat seamlessly and are tinted by the region's colours. The PC version gets the same ones, as
+andesite/assets/textures/*.ppm.
 """
 import math
 import os
@@ -264,17 +265,37 @@ def rock():
     return image
 
 
-def textures():
+def surfaces():
+    return [flagstones(), bricks(), earth(), rock()]  # psx::scenery::Texture
+
+
+def level(v): return max(0, min(15, round(v * 15)))
+
+
+def palette(i):
+    """5 bits a channel: shadows a little cold, lights a little warm; never 0, which is transparent."""
+    v = i / 15
+    return [max(1, min(31, round(31 * c))) for c in (v * 1.03, v, v * 0.93 + 0.03)]
+
+
+def write_pc_textures(pages):
+    """The same textures for the PC version (andesite/surface_art.hpp), one PPM each."""
+    folder = os.path.join(m.CPP, "andesite", "assets", "textures")
+    os.makedirs(folder, exist_ok=True)
+    colors = [bytes(round(c * 255 / 31) for c in palette(i)) for i in range(16)]
+    for name, image in zip(("flagstones", "bricks", "earth", "rock"), pages):
+        with open(os.path.join(folder, name + ".ppm"), "wb") as f:
+            f.write(b"P6\n%d %d\n255\n" % (SIZE, SIZE) + b"".join(colors[level(v)] for row in image for v in row))
+
+
+def textures(pages):
     """The page's pixels row by row, two to a byte, then its 16 colours (the PlayStation's 5 bits each)."""
-    pages = [flagstones(), bricks(), earth(), rock()]  # psx::scenery::Texture
-    level = lambda v: max(0, min(15, round(v * 15)))
     out = bytearray()
     for y in range(256):
         row = [level(pages[y // SIZE * 2 + x // SIZE][y % SIZE][x % SIZE]) for x in range(256)]
         out += bytes(row[x] | row[x + 1] << 4 for x in range(0, 256, 2))
-    for i in range(16):  # shadows a little cold, lights a little warm; never 0, which is transparent
-        v = i / 15
-        r, g, b = (max(1, min(31, round(31 * c))) for c in (v * 1.03, v, v * 0.93 + 0.03))
+    for i in range(16):
+        r, g, b = palette(i)
         out += struct.pack("<H", r | g << 5 | b << 10)
     return bytes(out)
 
@@ -290,8 +311,10 @@ def main():
         print("%-12s %3d faces, %5d bytes" % (name, len(model.parts), len(data)))
     with open(os.path.join(MODELS, "scenery.bin"), "wb") as f:
         f.write(struct.pack("<4sHHHHI", b"APS1", len(models), 0, 4, 0, head + len(body)) + table + body)
+    pages = surfaces()
     with open(os.path.join(MODELS, "textures.bin"), "wb") as f:
-        f.write(textures())
+        f.write(textures(pages))
+    write_pc_textures(pages)
     print("props %d bytes, textures %d bytes" % (head + len(body), 256 * 128 + 32))
 
 

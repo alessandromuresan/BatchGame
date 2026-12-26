@@ -156,8 +156,8 @@ three seconds in every region, and logs the timings to the debug console.
 - `src/characters.cpp` picks the clips by the PC's rules, blends between keys, and draws with the
   geometry coprocessor: one matrix and one light direction per bone, flat-shaded quads and triangles.
 - **Scenery.** `tools/psx_scenery.py` builds the props (5 to 40 faces each) and four 128x128 4-bit
-  textures into `models/scenery.bin` and `models/textures.bin`; the PC still builds its own from basic
-  shapes. `src/scenery.cpp` draws them, tinted with each region's theme. Floors and walls are tiles of
+  textures into `models/scenery.bin` and `models/textures.bin`; the PC still builds its props from basic
+  shapes, but shares the textures (`andesite/assets/textures/*.ppm`). `src/scenery.cpp` draws them, tinted with each region's theme. Floors and walls are tiles of
   500 uu, lit at their corners by the hero's light, the torches and the portals. As the camera looks
   one way only, the two walls nearest to it are left out: they would hide the hero.
 - **Effects.** `src/effects.cpp` draws projectiles, spells, impacts and the boss's charge warning as light:
@@ -328,12 +328,16 @@ same scalar template as the shooter, so it runs in fixed point and contains no f
 - **Menus.** Run with no mode, `andesite` opens the original's main menu (`andesite/menu.hpp`):
   - Start hosts a game on `--port` with a new world seed. Join Game connects to a typed
     address. New Character puts the save aside.
-  - Options has a Video page (window mode, resolution, VSync) and an Audio page (master, music
-    and effects volume).
+  - Options has a Video page (window mode, resolution, VSync, the PlayStation look) and an Audio
+    page (master, music and effects volume).
   - In a game, Esc opens Resume, Options, Leave Game (back to the menu) and Exit Game. On the
     host it also shows the addresses others can join at.
 
   Settings are kept in `settings.ini` beside the program.
+- **The PlayStation look.** Four switches on the Video page, all on by default
+  (`bg::gfx::RasterStyle`): textures on floors and walls (the PlayStation version's, tinted by the
+  region), no texture filtering, affine texture mapping, and corners snapped to the whole pixels of
+  a 240-line screen. Models, lighting and shadows are the same either way.
 
 ```sh
 cpp/build/andesite                               # the main menu: Start, Join Game, Options

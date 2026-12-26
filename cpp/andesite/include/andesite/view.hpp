@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "andesite/character_art.hpp"
+#include "andesite/surface_art.hpp"
 #include "andesite/game_state.hpp"
 #include "andesite/controller.hpp"
 #include "andesite/random.hpp"
@@ -76,6 +77,7 @@ struct DrawItem {
     Mat4 matrix;
     bg::Color color;
     float emissive = 0;
+    SurfaceTexture texture = SurfaceTexture::None;
 };
 
 /// A float stream for set-dressing jitter (presentation only), seeded like the original.
@@ -94,20 +96,28 @@ inline std::vector<DrawItem> buildRegionScene(const World& world, const Region& 
     const BiomeTheme& theme = region.theme;
     // Colours are albedo: the lighting (setLighting) does the rest.
     auto add = [&](Shape s, const UeTransform& t, const Color& c, float emissive = 0) { items.push_back({s, model(s, t), toDisplay(c), emissive}); };
+    // Textures as on the PlayStation: paving and bricks, or earth and rock outdoors.
+    const bool paved = region.kind != RegionKind::Outdoor;
+    const SurfaceTexture floorTexture = paved ? SurfaceTexture::Flagstones : SurfaceTexture::Earth;
+    const SurfaceTexture wallTexture = paved ? SurfaceTexture::Bricks : SurfaceTexture::Rock;
+    auto addTextured = [&](SurfaceTexture texture, Shape s, const UeTransform& t, const Color& c) {
+        add(s, t, c);
+        items.back().texture = texture;
+    };
 
     if (region.kind == RegionKind::Hub) {
         const float cx = static_cast<float>(region.width) * 0.5f, cy = static_cast<float>(region.height) * 0.5f;
         // Floor tiles.
         for (int x = 0; x * 1000 < region.width; x++)
             for (int y = 0; y * 1000 < region.height; y++)
-                add(Shape::Plane, {0, 0, 0, (static_cast<float>(x) + 0.5f) * 1000, (static_cast<float>(y) + 0.5f) * 1000, 0, 10, 10, 1},
+                addTextured(floorTexture, Shape::Plane, {0, 0, 0, (static_cast<float>(x) + 0.5f) * 1000, (static_cast<float>(y) + 0.5f) * 1000, 0, 10, 10, 1},
                     (x + y) % 2 == 0 ? theme.floorColor : scaled(theme.floorColor, 115));
         // Outer ring wall.
         const int segments = 48;
         const float wallRadius = 3200, segmentLength = 2 * Pi * wallRadius / segments + 40;
         for (int i = 0; i < segments; i++) {
             const float a = 360.0f * static_cast<float>(i) / segments;
-            add(Shape::Cube, {0, a, 0, cx + wallRadius * std::cos(radians(a)), cy + wallRadius * std::sin(radians(a)), 250, 1.2f, segmentLength / 100, 5},
+            addTextured(wallTexture, Shape::Cube, {0, a, 0, cx + wallRadius * std::cos(radians(a)), cy + wallRadius * std::sin(radians(a)), 250, 1.2f, segmentLength / 100, 5},
                 theme.wallColor);
         }
         // Round sanctuary posts (the collision blockers).
@@ -133,7 +143,7 @@ inline std::vector<DrawItem> buildRegionScene(const World& world, const Region& 
         for (int x = 0; x < l.grid.width; x++) {
             if (!l.grid.isOpen(x, y)) continue;
             const float cxf = (static_cast<float>(x) + 0.5f) * cell, cyf = (static_cast<float>(y) + 0.5f) * cell;
-            add(Shape::Plane, {0, 0, 0, cxf, cyf, 0, cell / 100, cell / 100, 1}, (x + y) % 2 == 0 ? theme.floorColor : scaled(theme.floorColor, 112));
+            addTextured(floorTexture, Shape::Plane, {0, 0, 0, cxf, cyf, 0, cell / 100, cell / 100, 1}, (x + y) % 2 == 0 ? theme.floorColor : scaled(theme.floorColor, 112));
             for (const Cell d : dirs) {
                 if (l.grid.isOpen(x + d.x, y + d.y)) continue;
                 const float height = outdoor ? rng.range(350, 650) : 400;
@@ -143,7 +153,7 @@ inline std::vector<DrawItem> buildRegionScene(const World& world, const Region& 
                 const float sx = alongY ? WallThickness / 100 : (cell + WallThickness * 2) / 100;
                 const float sy = alongY ? (cell + WallThickness * 2) / 100 : WallThickness / 100;
                 // Brighter than the tuning colour until the hero's point light exists (step 4).
-                add(Shape::Cube, {0, 0, 0, ex, ey, height * 0.5f, sx, sy, height / 100}, theme.wallColor);
+                addTextured(wallTexture, Shape::Cube, {0, 0, 0, ex, ey, height * 0.5f, sx, sy, height / 100}, theme.wallColor);
             }
         }
     }
@@ -350,6 +360,8 @@ public:
     void setController(const HeroController<S>* controller) { controller_ = controller; }
     /// Skinned characters (optional: without it they are capsules).
     void setArt(CharacterArt* art) { art_ = art; }
+    /// Without it floors and walls are plain colours.
+    void setSurfaces(SurfaceArt* surfaces) { surfaces_ = surfaces; }
     /// The in-game UI, drawn over the world (optional: without it a plain HUD).
     void setUi(GameUi<S>* ui) { ui_ = ui; }
 
@@ -454,8 +466,13 @@ public:
             // Cull what is far off screen (the camera sees ~2500 uu around the hero).
             const float dx = item.matrix.m[12] - hx, dz = item.matrix.m[14] - hy;
             if (dx * dx + dz * dz > 4200.0f * 4200.0f) continue;
-            r.drawMesh(mesh(item.shape), item.matrix, item.color, item.emissive);
+            bg::gfx::Surface surface = view::surface();
+            if (surfaces_ != nullptr) surface.texture = surfaces_->texture(r, item.texture);
+            r.setSurface(surface);
+            // In pieces, so that affine mapping bends textures no more than on the PlayStation.
+            r.drawMesh(item.texture != SurfaceTexture::None ? fineCube_ : mesh(item.shape), item.matrix, item.color, item.emissive);
         }
+        r.setSurface(view::surface());
 
         // Heroes in this region: the local one predicted, the others between the last two snapshots.
         const Snapshot* previous = game_.previous();
@@ -526,6 +543,7 @@ private:
     void ensureMeshes(bg::IRenderer& r) {
         if (meshesReady_) return;
         cube_ = r.uploadMesh(bg::gfx::meshes::box());
+        fineCube_ = r.uploadMesh(bg::gfx::meshes::box(2));
         cylinder_ = r.uploadMesh(bg::gfx::meshes::cylinder(16));
         sphere_ = r.uploadMesh(bg::gfx::meshes::sphere(10, 14));
         meshesReady_ = true;
@@ -926,6 +944,8 @@ private:
     };
     std::unordered_map<int, SeenAction> actionSeen_;
     CharacterArt* art_ = nullptr;
+    SurfaceArt* surfaces_ = nullptr;
+    bg::MeshId fineCube_ = 0;
     struct Track {
         float x = 0, y = 0, speed = 0;
         uint32_t seenAt = 0;

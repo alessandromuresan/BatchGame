@@ -56,6 +56,12 @@ public:
     /// The surface of the mesh draws that follow, until the next call (beginFrame resets it to
     /// UE's default material). Only the lit look uses it.
     virtual void setSurface(const gfx::Surface& surface) { (void)surface; }
+    /// A repeating texture for Surface::texture. 0 is never a valid id: a renderer that has none
+    /// returns it, and surfaces stay plain.
+    virtual uint32_t uploadSurfaceTexture(const gfx::Image& image) {
+        (void)image;
+        return 0;
+    }
 
     virtual void fillRect(float x, float y, float width, float height, Color color) = 0;
     virtual void fillCircle(float centerX, float centerY, float radius, Color color) = 0;

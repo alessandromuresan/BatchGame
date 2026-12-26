@@ -19,6 +19,11 @@ struct Settings {
     int windowWidth = 1280;
     int windowHeight = 800;
     bool vsync = true;
+    // The PlayStation look (bg::gfx::RasterStyle).
+    bool surfaceTextures = true;
+    bool nearestTextures = true;
+    bool affineTextures = true;
+    bool snapVertices = true;
     std::string lastJoinAddress;
     std::string character = "Character";
 
@@ -50,6 +55,10 @@ struct Settings {
             else if (key == "window_width") integer(s.windowWidth, 640, 7680);
             else if (key == "window_height") integer(s.windowHeight, 400, 4320);
             else if (key == "vsync") s.vsync = value != "0" && value != "false";
+            else if (key == "surface_textures") s.surfaceTextures = value != "0" && value != "false";
+            else if (key == "nearest_textures") s.nearestTextures = value != "0" && value != "false";
+            else if (key == "affine_textures") s.affineTextures = value != "0" && value != "false";
+            else if (key == "snap_vertices") s.snapVertices = value != "0" && value != "false";
             else if (key == "last_join_address") s.lastJoinAddress = value;
             else if (key == "character" && !value.empty()) s.character = value;
         }
@@ -72,6 +81,10 @@ struct Settings {
         put("window_width", std::to_string(windowWidth));
         put("window_height", std::to_string(windowHeight));
         put("vsync", vsync ? "1" : "0");
+        put("surface_textures", surfaceTextures ? "1" : "0");
+        put("nearest_textures", nearestTextures ? "1" : "0");
+        put("affine_textures", affineTextures ? "1" : "0");
+        put("snap_vertices", snapVertices ? "1" : "0");
         put("last_join_address", lastJoinAddress);
         put("character", character);
         std::error_code error;

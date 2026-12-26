@@ -18,15 +18,28 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
+uniform float uTextureSize;
+uniform vec2 uSnap; // half the size of the screen whose whole pixels corners snap to (0: none)
 out vec3 vNormal;
 out vec3 vWorld;
 out vec4 vColor;
+out vec2 vTexture;
+noperspective out vec2 vTextureAffine;
+vec4 snapped(vec4 clip) {
+    if (uSnap.x > 0.0 && clip.w > 0.0) clip.xy = floor(clip.xy / clip.w * uSnap + 0.5) / uSnap * clip.w;
+    return clip;
+}
 void main() {
     vNormal = transpose(inverse(mat3(uModel))) * aNormal; // correct under non-uniform scaling
     vec4 world = uModel * vec4(aPosition, 1.0);
     vWorld = world.xyz;
     vColor = vec4(1.0);
-    gl_Position = uViewProjection * world;
+    // Floors from above; walls along their length, from the ground up.
+    vec3 n = normalize(vNormal);
+    vec2 across = normalize(vec2(n.z, -n.x) + vec2(1e-6, 0.0));
+    vTexture = (abs(n.y) > 0.7 ? world.xz : vec2(dot(world.xz, across), -world.y)) / max(uTextureSize, 1.0);
+    vTextureAffine = vTexture;
+    gl_Position = snapped(uViewProjection * world);
 }
 )";
 
@@ -38,16 +51,24 @@ layout(location = 3) in float aJoint;
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
 uniform mat4 uJoints[80];
+uniform vec2 uSnap; // half the size of the screen whose whole pixels corners snap to (0: none)
 out vec3 vNormal;
 out vec3 vWorld;
 out vec4 vColor;
+out vec2 vTexture;
+noperspective out vec2 vTextureAffine;
+vec4 snapped(vec4 clip) {
+    if (uSnap.x > 0.0 && clip.w > 0.0) clip.xy = floor(clip.xy / clip.w * uSnap + 0.5) / uSnap * clip.w;
+    return clip;
+}
 void main() {
     mat4 skin = uModel * uJoints[int(aJoint + 0.5)];
     vec4 world = skin * vec4(aPosition, 1.0);
     vWorld = world.xyz;
     vNormal = mat3(skin) * aNormal; // joints are rigid, the model scale uniform
     vColor = aColor;
-    gl_Position = uViewProjection * world;
+    vTexture = vTextureAffine = vec2(0.0);
+    gl_Position = snapped(uViewProjection * world);
 }
 )";
 
@@ -55,6 +76,11 @@ constexpr const char* MeshFragment = R"(#version 330 core
 in vec3 vNormal;
 in vec3 vWorld;
 in vec4 vColor;
+in vec2 vTexture;
+noperspective in vec2 vTextureAffine;
+uniform sampler2D uSurface;
+uniform int uTextured;
+uniform int uAffine;
 uniform vec4 uColor;
 uniform float uEmissive;
 uniform vec3 uLightDirection; // toward the light (plain look)
@@ -159,6 +185,9 @@ float pointShadow(int slot, vec3 light, float radius, vec3 n, float NoL) {
 
 void main() {
     vec4 base = uColor * vColor;
+    // Half is 1, on display values: as the PlayStation tints its textures.
+    vec3 texel = texture(uSurface, uAffine != 0 ? vTextureAffine : vTexture).rgb;
+    if (uTextured != 0) base.rgb = min(base.rgb * texel * 2.0, vec3(1.0));
     vec3 n = normalize(vNormal);
     if (uLit == 0) {
         float diffuse = max(dot(n, uLightDirection), 0.0);

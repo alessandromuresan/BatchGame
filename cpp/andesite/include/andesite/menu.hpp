@@ -50,6 +50,10 @@ public:
         if (p == Page::Video) {
             pendingFullscreen_ = settings_.fullscreen;
             pendingVsync_ = settings_.vsync;
+            pendingSurfaceTextures_ = settings_.surfaceTextures;
+            pendingNearestTextures_ = settings_.nearestTextures;
+            pendingAffineTextures_ = settings_.affineTextures;
+            pendingSnapVertices_ = settings_.snapVertices;
             pendingSize_ = 0;
             for (size_t i = 0; i < sizes_.size(); i++)
                 if (sizes_[i].first == settings_.windowWidth && sizes_[i].second == settings_.windowHeight) pendingSize_ = static_cast<int>(i);
@@ -227,9 +231,17 @@ private:
             choice("Window mode", &fullscreenIndex_, {"Windowed", "Fullscreen"});
             choice("Resolution", &pendingSize_, sizes);
             toggle("VSync", &pendingVsync_);
+            toggle("Surface textures", &pendingSurfaceTextures_);
+            toggle("Unfiltered textures", &pendingNearestTextures_);
+            toggle("Affine texture mapping", &pendingAffineTextures_);
+            toggle("Integer vertex snapping", &pendingSnapVertices_);
             button("Apply", [this] {
                 settings_.fullscreen = pendingFullscreen_;
                 settings_.vsync = pendingVsync_;
+                settings_.surfaceTextures = pendingSurfaceTextures_;
+                settings_.nearestTextures = pendingNearestTextures_;
+                settings_.affineTextures = pendingAffineTextures_;
+                settings_.snapVertices = pendingSnapVertices_;
                 const auto& size = sizes_[static_cast<size_t>(std::clamp(pendingSize_, 0, static_cast<int>(sizes_.size()) - 1))];
                 settings_.windowWidth = size.first;
                 settings_.windowHeight = size.second;
@@ -389,6 +401,7 @@ private:
     bool confirmNew_ = false;
     bool typing_ = false;
     bool pendingFullscreen_ = false, pendingVsync_ = true;
+    bool pendingSurfaceTextures_ = true, pendingNearestTextures_ = true, pendingAffineTextures_ = true, pendingSnapVertices_ = true;
     int pendingSize_ = 0, fullscreenIndex_ = 0;
     std::string address_;
     std::string characterLine_, status_, hostLine_;

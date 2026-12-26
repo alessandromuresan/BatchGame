@@ -161,6 +161,8 @@ void SdlPlatform::drawSkinnedSilhouette(MeshId mesh, const gfx::Mat4& model, std
 void SdlPlatform::setLighting(const gfx::Lighting& lighting) { gl_->setLighting(lighting); }
 
 void SdlPlatform::setSurface(const gfx::Surface& surface) { gl_->setSurface(surface); }
+uint32_t SdlPlatform::uploadSurfaceTexture(const gfx::Image& image) { return gl_->uploadSurfaceTexture(image); }
+void SdlPlatform::setRasterStyle(const gfx::RasterStyle& style) { gl_->setRasterStyle(style); }
 TextureId SdlPlatform::uploadTexture(const gfx::Image& image) { return gl_->uploadTexture(image); }
 void SdlPlatform::drawImage(TextureId texture, float x, float y, float width, float height, float u0, float v0, float u1, float v1, Color tint) {
     gl_->drawImage(texture, x, y, width, height, u0, v0, u1, v1, tint);

@@ -43,7 +43,7 @@ constexpr GLenum GL_BGRA = 0x80E1, GL_PACK_ALIGNMENT = 0x0D05;
 constexpr GLenum GL_FRAMEBUFFER = 0x8D40, GL_READ_FRAMEBUFFER = 0x8CA8, GL_DRAW_FRAMEBUFFER = 0x8CA9, GL_RENDERBUFFER = 0x8D41;
 constexpr GLenum GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_DEPTH_ATTACHMENT = 0x8D00, GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
 constexpr GLenum GL_RGBA8 = 0x8058, GL_RGBA16F = 0x881A, GL_DEPTH_COMPONENT24 = 0x81A6, GL_DEPTH_COMPONENT = 0x1902, GL_MAX_SAMPLES = 0x8D57;
-constexpr GLenum GL_NEAREST = 0x2600, GL_LINEAR = 0x2601;
+constexpr GLenum GL_NEAREST = 0x2600, GL_LINEAR = 0x2601, GL_LINEAR_MIPMAP_LINEAR = 0x2703, GL_REPEAT = 0x2901;
 constexpr GLenum GL_TEXTURE_2D = 0x0DE1, GL_TEXTURE0 = 0x84C0, GL_RGBA = 0x1908, GL_UNPACK_ALIGNMENT = 0x0CF5;
 constexpr GLenum GL_TEXTURE_CUBE_MAP = 0x8513, GL_TEXTURE_CUBE_MAP_POSITIVE_X = 0x8515, GL_TEXTURE_CUBE_MAP_SEAMLESS = 0x884F;
 constexpr GLenum GL_TEXTURE_COMPARE_MODE = 0x884C, GL_TEXTURE_COMPARE_FUNC = 0x884D, GL_COMPARE_REF_TO_TEXTURE = 0x884E;
@@ -117,6 +117,7 @@ constexpr GLboolean GL_FALSE = 0, GL_TRUE = 1;
     X(void, BindTexture, GLenum, GLuint)                                                            \
     X(void, ActiveTexture, GLenum)                                                                  \
     X(void, TexParameteri, GLenum, GLenum, GLint)                                                   \
+    X(void, GenerateMipmap, GLenum)                                                                 \
     X(void, TexImage2D, GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*)
 
 struct Gl {
@@ -182,6 +183,7 @@ struct GlRenderer::Impl {
         GLint viewProjection = -1, model = -1, color = -1, emissive = -1, lightDirection = -1, joints = -1, lit = -1, eye = -1;
         GLint roughness = -1, specular = -1, metallic = -1, ambient = -1, sunDirection = -1, sunColor = -1, sunShadowOn = -1, sunMatrix = -1, sunTexel = -1;
         GLint fogColor = -1, fogDensity = -1, fogFalloff = -1, pointCount = -1, pointPositionRadius = -1, pointColorSlot = -1, cubeTexel = -1, emit = -1;
+        GLint snap = -1, textureSize = -1, textured = -1, affine = -1;
     };
     struct ShadowProgram {
         GLuint id = 0;
@@ -217,6 +219,8 @@ struct GlRenderer::Impl {
     };
     std::vector<Batch> batches;
     std::vector<GLuint> textures;
+    std::vector<GLuint> surfaceTextures; // Surface::texture - 1
+    gfx::RasterStyle style;
 
     // This frame, recorded.
     std::vector<Draw> draws;
@@ -404,8 +408,13 @@ struct GlRenderer::Impl {
         p.pointColorSlot = at("uPointColorSlot");
         p.cubeTexel = at("uCubeTexel");
         p.emit = at("uEmit");
+        p.snap = at("uSnap");
+        p.textureSize = at("uTextureSize");
+        p.textured = at("uTextured");
+        p.affine = at("uAffine");
         // Shadow maps: the cubes on units 1.., the sun's after them.
         gl.UseProgram(p.id);
+        gl.Uniform1i(at("uSurface"), 0);
         for (int i = 0; i < shaders::MaxShadowed; i++) gl.Uniform1i(at(("uPointShadow" + std::to_string(i)).c_str()), 1 + i);
         gl.Uniform1i(at("uSunShadow"), 1 + shaders::MaxShadowed);
         return p;
@@ -572,6 +581,10 @@ struct GlRenderer::Impl {
             gl.Uniform3f(p->lightDirection, light.x, light.y, light.z);
             gl.Uniform3f(p->eye, eye.x, eye.y, eye.z);
             gl.Uniform1i(p->lit, lit ? 1 : 0);
+            gl.Uniform1i(p->affine, style.affineTextures ? 1 : 0);
+            // Square pixels, SnapLines of them from top to bottom.
+            const float lines = style.snapVertices ? gfx::RasterStyle::SnapLines * 0.5f : 0.0f;
+            gl.Uniform2f(p->snap, std::round(lines * static_cast<float>(width) / static_cast<float>(height)), lines);
             if (!lit) continue;
             gl.Uniform3f(p->ambient, lighting.ambient.x, lighting.ambient.y, lighting.ambient.z);
             gl.Uniform3f(p->sunDirection, toSun.x, toSun.y, toSun.z);
@@ -592,7 +605,16 @@ struct GlRenderer::Impl {
         }
     }
 
+    void filterSurface(GLuint texture) {
+        gl.BindTexture(GL_TEXTURE_2D, texture);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, static_cast<GLint>(style.nearestTextures ? GL_NEAREST : GL_LINEAR_MIPMAP_LINEAR));
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, static_cast<GLint>(style.nearestTextures ? GL_NEAREST : GL_LINEAR));
+        gl.BindTexture(GL_TEXTURE_2D, 0);
+    }
+
     void drawScene() {
+        GLuint bound = textures[0]; // plain white, for what has no texture
+        gl.BindTexture(GL_TEXTURE_2D, bound);
         for (const Draw& d : draws) {
             const GpuMesh& m = meshes[d.mesh];
             const MeshProgram& p = m.skinned ? skinnedProgram : meshProgram;
@@ -608,9 +630,19 @@ struct GlRenderer::Impl {
             gl.Uniform1f(p.roughness, d.surface.roughness);
             gl.Uniform1f(p.specular, d.surface.specular);
             gl.Uniform1f(p.metallic, d.surface.metallic);
+            const bool textured = style.surfaceTextures && !m.skinned && !d.silhouette && d.surface.texture > 0 && d.surface.texture <= surfaceTextures.size();
+            gl.Uniform1i(p.textured, textured ? 1 : 0);
+            if (textured) {
+                gl.Uniform1f(p.textureSize, d.surface.textureSize);
+                if (const GLuint texture = surfaceTextures[d.surface.texture - 1]; texture != bound) {
+                    gl.BindTexture(GL_TEXTURE_2D, texture);
+                    bound = texture;
+                }
+            }
             gl.BindVertexArray(m.vao);
             gl.DrawElements(GL_TRIANGLES, m.indexCount, GL_UNSIGNED_INT, nullptr);
         }
+        gl.BindTexture(GL_TEXTURE_2D, 0);
         gl.DepthFunc(GL_LEQUAL);
         gl.DepthMask(GL_TRUE);
     }
@@ -736,6 +768,7 @@ GlRenderer::~GlRenderer() {
     d.gl.DeleteVertexArrays(1, &d.overlayVao);
     d.gl.DeleteVertexArrays(1, &d.screenVao);
     for (GLuint t : d.textures) d.gl.DeleteTextures(1, &t);
+    for (GLuint t : d.surfaceTextures) d.gl.DeleteTextures(1, &t);
     d.gl.DeleteTextures(1, &d.sunShadow);
     for (GLuint t : d.cubeShadows) d.gl.DeleteTextures(1, &t);
     d.gl.DeleteFramebuffers(1, &d.shadowFramebuffer);
@@ -799,6 +832,29 @@ void GlRenderer::setLighting(const gfx::Lighting& lighting) {
 }
 
 void GlRenderer::setSurface(const gfx::Surface& surface) { impl_->surface = surface; }
+
+uint32_t GlRenderer::uploadSurfaceTexture(const gfx::Image& image) {
+    auto& d = *impl_;
+    auto& gl = d.gl;
+    if (image.width <= 0 || image.height <= 0 || image.rgba.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * 4) return 0;
+    GLuint texture = 0;
+    gl.GenTextures(1, &texture);
+    gl.BindTexture(GL_TEXTURE_2D, texture);
+    gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(GL_RGBA8), image.width, image.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
+    gl.GenerateMipmap(GL_TEXTURE_2D);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, static_cast<GLint>(GL_REPEAT));
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, static_cast<GLint>(GL_REPEAT));
+    d.filterSurface(texture);
+    d.surfaceTextures.push_back(texture);
+    return static_cast<uint32_t>(d.surfaceTextures.size());
+}
+
+void GlRenderer::setRasterStyle(const gfx::RasterStyle& style) {
+    auto& d = *impl_;
+    d.style = style;
+    for (GLuint texture : d.surfaceTextures) d.filterSurface(texture);
+}
 
 MeshId GlRenderer::uploadSkinnedMesh(const gfx::SkinnedMeshData& mesh) {
     auto& d = *impl_;

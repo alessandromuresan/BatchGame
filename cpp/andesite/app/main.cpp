@@ -281,6 +281,12 @@ andesite::CharacterArt* sharedArt() {
     return art.get();
 }
 
+/// The floor and wall textures, uploaded once for the windowed client.
+andesite::SurfaceArt* sharedSurfaces() {
+    static andesite::SurfaceArt surfaces(assetsDir);
+    return &surfaces;
+}
+
 /// Sound for the windowed client: one mixer, its device and the sound files (assets/audio).
 andesite::SoundBank* sharedSound(const andesite::GameData& data) {
     static std::unique_ptr<bg::audio::Mixer> mixer;
@@ -350,13 +356,25 @@ std::filesystem::path settingsFile;
 /// Fullscreen unless asked for a window, or an automated run (screenshots keep their size).
 bool startFullscreen(const Options& o, bool setting) { return setting && !o.windowed && o.frames == 0; }
 
+bg::gfx::RasterStyle rasterStyle(const andesite::Settings& s) { return {s.surfaceTextures, s.nearestTextures, s.affineTextures, s.snapVertices}; }
+
+/// For the modes that skip the menu.
+void applySavedVideo(const Options& o, bg::sdl::SdlPlatform& window) {
+    const andesite::Settings s = andesite::Settings::load(settingsFile);
+    if (startFullscreen(o, s.fullscreen)) window.setFullscreen(true);
+    window.setRasterStyle(rasterStyle(s));
+}
+
 /// One player: ledger -> controller -> game (over the network or in this process) -> (optional)
 /// window, sound and character save.
 class PlayerMachine {
 public:
     PlayerMachine(ClientParts& parts, bg::IClock& clock, bg::IEventSource& source, bg::sdl::SdlPlatform* window, bool replay)
         : parts_(parts), clock_(clock), source_(source), window_(window), replay_(replay) {
-        if (window != nullptr) parts.view.setArt(sharedArt());
+        if (window != nullptr) {
+            parts.view.setArt(sharedArt());
+            parts.view.setSurfaces(sharedSurfaces());
+        }
         if (window != nullptr && parts.ui)
             if (andesite::SoundBank* bank = sharedSound(parts.game.data())) {
                 sound_ = std::make_unique<andesite::SoundDirector<S>>(*bank, parts.game);
@@ -602,7 +620,7 @@ int runHost(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
     LiveServer server(data, o.seed, clock, o.port, o.journalPath("server"), o.startRegion, o.spawn);
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - host :" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
-    if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
+    applySavedVideo(o, window);
     LiveClient client(data, clock, "127.0.0.1", o.port, &window, o.journalPath("client"), o.autoplay, o.walk);
     useCharacter(o, client);
     auto bots = makeBots(data, clock, o.port, o.bots);
@@ -638,7 +656,7 @@ void setUpSolo(const Options& o, andesite::LocalGame<S>& game) {
 int runSolo(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - solo", WindowWidth, WindowHeight, o.vsync);
-    if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
+    applySavedVideo(o, window);
     andesite::LocalGame<S> game(data, o.seed);
     setUpSolo(o, game);
     ClientParts parts(game, o.autoplay.has_value() || o.walk.has_value());
@@ -683,7 +701,7 @@ int runServer(const Options& o, const andesite::GameData& data) {
 int runClient(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - " + o.host + ":" + std::to_string(o.port), WindowWidth, WindowHeight, o.vsync);
-    if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
+    applySavedVideo(o, window);
     LiveClient client(data, clock, o.host, o.port, &window, o.journalPath("client"), o.autoplay, o.walk);
     useCharacter(o, client);
     runFrames(o, client.machine, window, [] {});
@@ -707,7 +725,7 @@ int replayClient(const Options& o, const andesite::GameData& data) {
     if (!in) throw std::runtime_error("cannot read " + o.requireFile());
     bg::ReplayEventSource source(in);
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - replay", WindowWidth, WindowHeight, o.vsync);
-    if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
+    applySavedVideo(o, window);
     // A recorded --walk or --autoplay client used region-local pointer units; a person's pixels.
     andesite::ClientGame<S> game(data);
     ClientParts parts(game, o.walk.has_value() || o.autoplay.has_value());
@@ -722,7 +740,7 @@ int replaySolo(const Options& o, const andesite::GameData& data) {
     if (!in) throw std::runtime_error("cannot read " + o.requireFile());
     bg::ReplayEventSource source(in);
     bg::sdl::SdlPlatform window("Andesite Sun (BatchGame) - replay", WindowWidth, WindowHeight, o.vsync);
-    if (startFullscreen(o, andesite::Settings::load(settingsFile).fullscreen)) window.setFullscreen(true);
+    applySavedVideo(o, window);
     andesite::LocalGame<S> game(data, o.seed);
     setUpSolo(o, game);
     ClientParts parts(game, o.walk.has_value() || o.autoplay.has_value());
@@ -744,6 +762,7 @@ void applyVideo(bg::sdl::SdlPlatform& window, const andesite::Settings& s, const
     window.setFullscreen(full);
     if (!full) window.setWindowSize(s.windowWidth, s.windowHeight);
     window.setPacing(s.vsync && o.vsync);
+    window.setRasterStyle(rasterStyle(s));
 }
 
 std::string characterLine(const andesite::GameData& data, const std::string& name) {
@@ -866,6 +885,7 @@ int runFrontEnd(const Options& o, const andesite::GameData& data) {
     bg::os::SystemClock clock;
     bg::sdl::SdlPlatform window("Andesite Sun", settings.windowWidth, settings.windowHeight, settings.vsync && o.vsync);
     if (startFullscreen(o, settings.fullscreen)) window.setFullscreen(true);
+    window.setRasterStyle(rasterStyle(settings));
     applyVolumes(settings);
     andesite::SoundBank* bank = sharedSound(data);
     std::string status;

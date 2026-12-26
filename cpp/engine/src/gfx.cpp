@@ -236,13 +236,19 @@ uint32_t index(const MeshData& d) { return static_cast<uint32_t>(d.vertices.size
 constexpr float Tau = 2 * std::numbers::pi_v<float>;
 } // namespace
 
-MeshData box() {
+MeshData box(int pieces) {
     MeshData d;
-    auto face = [&d](Vec3f normal, Vec3f u, Vec3f v) {
+    auto face = [&d, pieces](Vec3f normal, Vec3f u, Vec3f v) {
         const uint32_t base = index(d);
-        for (auto [a, b] : {std::pair{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}})
-            d.vertices.push_back({normal * 0.5f + u * (0.5f * a) + v * (0.5f * b), normal});
-        d.indices.insert(d.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+        const auto n = static_cast<uint32_t>(pieces);
+        auto at = [n](uint32_t i) { return static_cast<float>(i) / static_cast<float>(n) - 0.5f; };
+        for (uint32_t j = 0; j <= n; j++)
+            for (uint32_t i = 0; i <= n; i++) d.vertices.push_back({normal * 0.5f + u * at(i) + v * at(j), normal});
+        for (uint32_t j = 0; j < n; j++)
+            for (uint32_t i = 0; i < n; i++) {
+                const uint32_t a = base + j * (n + 1) + i, above = a + n + 1;
+                d.indices.insert(d.indices.end(), {a, a + 1, above + 1, a, above + 1, above});
+            }
     };
     // u x v == normal, so every face winds counter-clockwise seen from outside.
     face({1, 0, 0}, {0, 0, -1}, {0, 1, 0});

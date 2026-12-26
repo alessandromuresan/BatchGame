@@ -35,6 +35,8 @@ public:
     /// Whether endFrame() paces frames to the display (the VSync setting).
     void setPacing(bool pace) { pace_ = pace; }
     void setTitle(const std::string& title);
+    /// From the next frame on.
+    void setRasterStyle(const gfx::RasterStyle& style);
     /// Window sizes that fit the display (for a resolution list), largest last.
     std::vector<std::pair<int, int>> windowSizes() const;
 
@@ -53,6 +55,7 @@ public:
     void drawSkinnedSilhouette(MeshId mesh, const gfx::Mat4& model, std::span<const gfx::Mat4> joints, Color color) override;
     void setLighting(const gfx::Lighting& lighting) override;
     void setSurface(const gfx::Surface& surface) override;
+    uint32_t uploadSurfaceTexture(const gfx::Image& image) override;
     TextureId uploadTexture(const gfx::Image& image) override;
     void drawImage(TextureId texture, float x, float y, float width, float height, float u0, float v0, float u1, float v1, Color tint) override;
     void fillRect(float x, float y, float width, float height, Color color) override;

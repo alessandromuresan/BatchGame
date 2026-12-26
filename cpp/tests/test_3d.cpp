@@ -101,7 +101,7 @@ TEST_CASE("UE's filmic tone curve: mid grey stays put, it rises, it never passes
 
 TEST_CASE("mesh triangles wind counter-clockwise seen from outside") {
     using namespace bg::gfx;
-    for (const MeshData& mesh : {meshes::box(), meshes::cylinder(16), meshes::sphere(8, 10)}) {
+    for (const MeshData& mesh : {meshes::box(), meshes::box(3), meshes::cylinder(16), meshes::sphere(8, 10)}) {
         REQUIRE(mesh.indices.size() % 3 == 0);
         for (size_t i = 0; i < mesh.indices.size(); i += 3) {
             const auto& a = mesh.vertices[mesh.indices[i]];

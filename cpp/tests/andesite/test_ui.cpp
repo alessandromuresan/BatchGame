@@ -268,6 +268,11 @@ TEST_CASE("menu: buttons, pages, sliders, choices and the address box") {
     clickAt(menu, *menu.boxOf("Window mode"), 0.9f);
     clickAt(menu, *menu.boxOf("Resolution"), 0.9f);
     clickAt(menu, *menu.boxOf("VSync"));
+    // The PlayStation look is on until switched off, each part on its own.
+    CHECK((settings.surfaceTextures && settings.nearestTextures && settings.affineTextures && settings.snapVertices));
+    clickAt(menu, *menu.boxOf("Unfiltered textures"));
+    clickAt(menu, *menu.boxOf("Integer vertex snapping"));
+    CHECK((settings.nearestTextures && settings.snapVertices));
     CHECK(!settings.fullscreen);
     CHECK(video == 0);
     clickAt(menu, *menu.boxOf("Apply"));
@@ -275,6 +280,7 @@ TEST_CASE("menu: buttons, pages, sliders, choices and the address box") {
     CHECK(settings.fullscreen);
     CHECK(settings.windowWidth == 1600);
     CHECK(!settings.vsync);
+    CHECK((settings.surfaceTextures && !settings.nearestTextures && settings.affineTextures && !settings.snapVertices));
     key(menu, bg::Key::Escape);
     key(menu, bg::Key::Escape);
     CHECK(menu.page() == Menu::Page::Main);
@@ -304,6 +310,7 @@ TEST_CASE("menu: settings survive a round trip, and bad values fall back") {
     s.windowWidth = 1600;
     s.lastJoinAddress = "host:1234";
     s.character = "Zalmo";
+    s.affineTextures = false;
     REQUIRE(s.save(file));
     const Settings back = Settings::load(file);
     CHECK(back.masterVolume == doctest::Approx(0.25));
@@ -311,6 +318,7 @@ TEST_CASE("menu: settings survive a round trip, and bad values fall back") {
     CHECK(back.windowWidth == 1600);
     CHECK(back.lastJoinAddress == "host:1234");
     CHECK(back.character == "Zalmo");
+    CHECK((back.surfaceTextures && back.nearestTextures && !back.affineTextures && back.snapVertices));
     {
         std::ofstream out(file);
         out << "master_volume = loud\nwindow_width = 5\nsomething_new = kept\n";

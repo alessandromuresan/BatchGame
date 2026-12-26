@@ -17,6 +17,7 @@
 #include <set>
 
 #include "andesite/character_art.hpp"
+#include "andesite/surface_art.hpp"
 #include "harness.hpp"
 
 #ifndef ANDESITE_ASSETS_DIR
@@ -255,6 +256,30 @@ TEST_CASE("the PlayStation's scenery has every prop, in the renderer's order, an
                 for (uint8_t corner : psx::model::File::faces(*g)[f].corner) REQUIRE(corner < g->vertexTriples * 3);
         }
     }
+}
+
+TEST_CASE("the PC's floors and walls have the PlayStation's textures") {
+    std::ifstream in(std::string(ANDESITE_PSX_MODELS_DIR) + "/textures.bin", std::ios::binary);
+    const std::vector<uint8_t> page((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(page.size() == 256 * 128 + 32);
+    const char* names[4] = {"flagstones", "bricks", "earth", "rock"};
+    for (size_t t = 0; t < 4; t++) {
+        CAPTURE(names[t]);
+        bg::gfx::Image image;
+        REQUIRE(loadPpm(std::string(ANDESITE_ASSETS_DIR) + "/textures/" + names[t] + ".ppm", &image));
+        REQUIRE((image.width == 128 && image.height == 128));
+        size_t wrong = 0;
+        for (size_t y = 0; y < 128; y++)
+            for (size_t x = 0; x < 128; x++) {
+                const uint8_t two = page[(t / 2 * 128 + y) * 128 + (t % 2 * 128 + x) / 2];
+                const size_t color = 256 * 128 + 2 * static_cast<size_t>(x % 2 == 0 ? two & 15 : two >> 4);
+                const int green = (page[color] | page[color + 1] << 8) >> 5 & 31; // of 31
+                if (std::abs(image.rgba[(y * 128 + x) * 4 + 1] - green * 255 / 31) > 1) wrong++;
+            }
+        CHECK(wrong == 0);
+    }
+    bg::gfx::Image none;
+    CHECK(!loadPpm(std::string(ANDESITE_ASSETS_DIR) + "/textures/missing.ppm", &none));
 }
 
 TEST_CASE("the PlayStation's font has the PC's letters") {
