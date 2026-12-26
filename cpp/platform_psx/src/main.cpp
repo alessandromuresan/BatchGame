@@ -32,6 +32,7 @@
 #include "hud.hpp"
 #include "menus.hpp"
 #include "pad.hpp"
+#include "report.hpp"
 #include "runtime.hpp"
 #include "scenery.hpp"
 #include "screen.hpp"
@@ -410,7 +411,8 @@ psx::Screen screen;
 Pad pad;
 
 void loading(const char* what) {
-    printf("[psx] %s\n", what);
+    psx::report::alive();
+    psx::report::note("%s", what);
     for (int i = 0; i < 2; i++) {
         screen.beginFrame();
         screen.text(psx::Screen::Width / 2, 112, what, {240, 210, 150}, psx::Screen::Align::Center);
@@ -434,6 +436,7 @@ public:
         if (!asked && version == saved_) return;
         const auto result = psx::card::save(slot_, encodeSave(makeSave(sim_.data(), h.prog, h.inv, h.ranks)), h.prog.level,
                                             {static_cast<uint8_t>(psx::sounds.effects()), static_cast<uint8_t>(psx::sounds.music())});
+        psx::report::note("save: %s", result == psx::card::Status::Ok ? "ok" : psx::card::text(result));
         if (result == psx::card::Status::Ok) saved_ = version;
         if (result != psx::card::Status::Ok) hud.say(psx::card::text(result), psx::style::Bad, clock());
         else if (asked) hud.say("Saved", psx::style::Good, clock());
@@ -476,7 +479,9 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
         message.insert(message.end(), choice.save.begin(), choice.save.end());
         sim.onMessage(Hero, message);
     }
-    printf("[psx] world: %d ms, heap %u bytes, peak %u\n", (VSync(-1) - began) * 1000 / 60, static_cast<unsigned>(psx::heapUsed()),
+    psx::report::state.seed = seed;
+    psx::report::note("seed %lx", static_cast<unsigned long>(seed));
+    psx::report::note("world: %d ms, heap %u, peak %u", (VSync(-1) - began) * 1000 / 60, static_cast<unsigned>(psx::heapUsed()),
            static_cast<unsigned>(psx::heapPeak()));
 
     View view;
@@ -498,6 +503,7 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
         director.ticked(events);
         travelled = travelled || !events.traveled.all().empty();
         for (const BossCredited& e : events.bosses.all()) hud.victory(data.characters()[static_cast<size_t>(e.boss)].displayName.c_str(), clock());
+        if (!events.bosses.all().empty()) psx::report::note("boss slain");
         for (const BossCredited& e : events.bosses.all())
             if (e.complete) endingAt = clock() + 7 * 60; // after the victory
     };
@@ -507,6 +513,8 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
     uint32_t tickTime = 0, drawTime = 0;
     char lines[3][48] = {};
     int shownRegion = -1;
+    int slowNoted = -1000, skippedNoted = -1000;
+    bool wasAlive = true;
     int halfRate = 0, second = VSync(-1);
     while (true) {
         const int now = VSync(-1);
@@ -541,7 +549,11 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
             endingAt = 0;
             menus.open(psx::Menus::Page::Ending);
         }
-        if (const psx::Menus::Wish wish = menus.takeWish(); wish != psx::Menus::Wish::None) {
+        if (const psx::Menus::Wish wish = menus.takeWish(); wish == psx::Menus::Wish::Log) {
+            psx::report::show();
+            pad.poll();
+            pad.ignoreHeld();
+        } else if (wish != psx::Menus::Wish::None) {
             loading("Saving...");
             keeper.save(hud, wish == psx::Menus::Wish::Save);
             if (wish == psx::Menus::Wish::Leave) return;
@@ -594,6 +606,26 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
         if (halfRate > 0 && VSync(-1) - now < 2) VSync(0);
 
         frames++;
+        psx::report::alive();
+        psx::report::State& seen = psx::report::state;
+        const Point at = Motion<S>::toPoint(hero.motion.position);
+        if (seen.region != region.index) psx::report::note("region %d %.24s, %d enemies", region.index, region.displayName.c_str(), here);
+        seen.region = region.index;
+        seen.x = at.x;
+        seen.y = at.y;
+        seen.tick = tick;
+        seen.enemies = here;
+        if (hero.alive() != wasAlive) psx::report::note(hero.alive() ? "hero back" : "hero died");
+        wasAlive = hero.alive();
+        const unsigned tickUs = psx::Stopwatch::toMicroseconds(tickTime), drawUs = psx::Stopwatch::toMicroseconds(drawTime);
+        if (tickUs + drawUs > 40000 && now - slowNoted > 300) {
+            slowNoted = now;
+            psx::report::note("slow: tick %u, draw %u us, %d enemies", tickUs, drawUs, here);
+        }
+        if (screen.skipped() > 0 && now - skippedNoted > 600) {
+            skippedNoted = now;
+            psx::report::note("%d primitives did not fit", screen.skipped());
+        }
         if (now - second >= 60 || shownRegion != region.index) {
             if (now - second >= 60) {
                 second = now;
@@ -601,6 +633,10 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
                 draws.close();
                 gpu.close();
                 framesPerSecond = frames;
+                seen.framesPerSecond = frames;
+                if (ticks.count() > 0) seen.worstTick = ticks.worst(); // else a menu is open
+                seen.worstDraw = draws.worst();
+                seen.worstGpu = gpu.worst();
                 frames = 0;
             }
             // Formatting text is slow, so only when there is something new to say.
@@ -625,6 +661,7 @@ int main() {
     screen.loadFont(data_font_begin);
     psx::Stopwatch::setup();
     pad.open();
+    psx::report::start(pad, data_font_begin);
     psx::card::start();
     directions.build();
 
@@ -637,7 +674,7 @@ int main() {
     static GameData data;
     int began = VSync(-1);
     if (const bg::Error e = GameData::parse(texts, &data); e != bg::Error::None) psx::halt(bg::errorText(e));
-    printf("[psx] data: %d ms, heap %u bytes, peak %u\n", (VSync(-1) - began) * 1000 / 60, static_cast<unsigned>(psx::heapUsed()),
+    psx::report::note("data: %d ms, heap %u, peak %u", (VSync(-1) - began) * 1000 / 60, static_cast<unsigned>(psx::heapUsed()),
            static_cast<unsigned>(psx::heapPeak()));
     loading("Reading the sounds...");
     psx::sounds.load(data);

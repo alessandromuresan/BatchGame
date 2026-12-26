@@ -8,6 +8,7 @@
 #include "font_format.hpp"
 #include "bg/audio.hpp"
 #include "model_format.hpp"
+#include "qr.hpp"
 #include "scenery_format.hpp"
 #include "sound_format.hpp"
 #include <doctest/doctest.h>
@@ -348,4 +349,26 @@ TEST_CASE("the PlayStation's sounds are the PC's") {
         CHECK(both / std::sqrt(own * theirs) > 0.85);
     }
     CHECK(clips == header.clips);
+}
+
+TEST_CASE("the PlayStation's QR codes hold what they should") {
+    namespace qr = psx::qr;
+    // The numbers of the standard, for bytes with correction M.
+    static constexpr int Capacity[] = {14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251};
+    for (int v = 1; v <= qr::MaxVersion; v++) CHECK(qr::capacity(v) == Capacity[v - 1]);
+    CHECK(qr::versionFor(251) == 11);
+    CHECK(qr::versionFor(252) == 0);
+
+    // All 97 codes hashed here were read back rightly by a decoder that is not ours (ZXing).
+    static qr::Code code;
+    uint32_t hash = 2166136261u;
+    for (int n = 1; n <= 251; n += n < 20 ? 1 : 3) {
+        std::string text;
+        for (int i = 0; i < n; i++) text += static_cast<char>(i % 40 == 39 ? '\n' : 33 + (i * 37 + n * 11) % 94);
+        if (n == 250) text.back() = 'x';
+        REQUIRE(qr::encode(text.data(), n, &code));
+        for (int y = 0; y < code.size; y++)
+            for (int x = 0; x < code.size; x++) hash = (hash ^ code.dark[y][x]) * 16777619u;
+    }
+    CHECK(hash == 300890414u);
 }

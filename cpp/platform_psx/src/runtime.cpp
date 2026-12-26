@@ -1,6 +1,8 @@
 // What the C++ runtime needs from the machine: memory, the error log, time.
 #include "runtime.hpp"
 
+#include "report.hpp"
+
 #include <hwregs_c.h>
 #include <psxgpu.h>
 #include <stdarg.h>
@@ -82,34 +84,9 @@ size_t heapPeak() {
 }
 
 void halt(const char* message) {
-    printf("HALT: %s\n", message);
-    DrawSync(0);
-    static uint32_t order[2];
-    static uint8_t primitives[8192];
-    static DISPENV display;
-    static DRAWENV draw;
-    ResetGraph(0);
-    SetVideoMode(MODE_NTSC);
-    FntLoad(960, 0);
-    SetDefDispEnv(&display, 0, 0, 320, 240);
-    SetDefDrawEnv(&draw, 0, 0, 320, 240);
-    setRGB0(&draw, 96, 0, 0);
-    draw.isbg = 1;
-    ClearOTagR(order, 2);
-    void* next = FntSort(order, primitives, 16, 24, "THE GAME STOPPED:");
-    char line[36];
-    for (int y = 48; *message != '\0' && y < 220; y += 12) {
-        int n = 0;
-        while (*message != '\0' && *message != '\n' && n < 35) line[n++] = *message++;
-        if (*message == '\n') message++;
-        line[n] = '\0';
-        next = FntSort(order, next, 16, y, line);
-    }
-    DrawOTagEnv(&order[1], &draw);
-    DrawSync(0);
-    PutDispEnv(&display);
-    SetDispMask(1);
-    while (true) __asm__ volatile("");
+    uint32_t stack;
+    __asm__ volatile("move %0, $sp" : "=r"(stack));
+    report::stop(message, reinterpret_cast<uint32_t>(__builtin_return_address(0)), stack);
 }
 
 } // namespace psx

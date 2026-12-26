@@ -183,6 +183,12 @@ three seconds in every region, and logs the timings to the debug console.
 - **Light.** Lamps (the hero's, torches, portals, spells, the boss's glow) light the corners of floors and
   walls, and each character as a whole. Shadows are soft spots on the ground, away from the hero's lamp;
   the biome's fog is a haze over the far half of the picture. No bloom and no cast shadows.
+- **Reports.** `src/report.cpp` keeps a log in memory and shows it as QR codes: from the menu (Start, Game,
+  Log), and by itself when a check fails, at a CPU exception, or after 20 seconds without a frame. X: next
+  code, Square: larger squares, Triangle: as plain text. The codes hold plain text; paste them one after
+  the other into a file and `tools/psx_where.py` turns the addresses into lines of source, given the
+  `.elf` of the commit in the report's first line (+ = with uncommitted changes, so commit before burning).
+  To try it, open the log and press L2 + Triangle (crash) or L2 + Square (freeze).
 - The disc runs at 60 frames a second, or at a steady 30 (two ticks each) when a frame needs longer.
 - The tuning JSON is embedded in the executable; `GameData::parse` reads it without a file system.
 

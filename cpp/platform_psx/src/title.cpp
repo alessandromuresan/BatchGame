@@ -4,6 +4,7 @@
 
 #include "card.hpp"
 #include "directions.hpp"
+#include "report.hpp"
 #include "sounds.hpp"
 #include "style.hpp"
 
@@ -79,6 +80,7 @@ Choice chooseCharacter(Screen& screen, Pad& pad, const char* hero) {
         }
 
         sounds.update();
+        report::alive();
         screen.beginFrame();
         screen.text(Middle, 40, "ANDESITE SUN", style::Gold, Align::Center, 3);
         const char cross_[] = {font::Cross, ' ', '\0'}, square[] = {font::Square, ' ', '\0'}, circle[] = {font::Circle, ' ', '\0'};

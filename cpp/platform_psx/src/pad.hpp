@@ -14,8 +14,10 @@ public:
         StartPAD();
         ChangeClearPAD(0);
     }
+    /// Shares what another one, that is open, gets from the BIOS.
+    void readFrom(const Pad& other) { source_ = other.source_; }
     void poll() {
-        const auto* pad = reinterpret_cast<const PADTYPE*>(raw_[0]);
+        const auto* pad = reinterpret_cast<const PADTYPE*>(source_);
         const bool usable = pad->stat == 0 && (pad->type == PAD_ID_DIGITAL || pad->type == PAD_ID_ANALOG || pad->type == PAD_ID_ANALOG_STICK);
         const auto down = usable ? static_cast<uint16_t>(~pad->btn) : uint16_t{0};
         ignored_ &= down;
@@ -38,6 +40,7 @@ public:
 
 private:
     alignas(4) uint8_t raw_[2][34] = {};
+    const uint8_t* source_ = raw_[0];
     uint16_t now_ = 0, before_ = 0, ignored_ = 0;
     int heldFor_ = 0;
     bool used_ = false;

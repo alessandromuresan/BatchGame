@@ -8,6 +8,7 @@
 
 #include <algorithm>
 
+#include "report.hpp"
 #include "sound_format.hpp"
 
 #pragma GCC diagnostic ignored "-Wvolatile" // the SDK's macros
@@ -29,6 +30,7 @@ bool readSectors(const CdlLOC& from, uint32_t offset, int count, uint32_t* to) {
     CdlLOC at;
     CdIntToPos(CdPosToInt(&from) + static_cast<int>(offset), &at);
     for (int attempt = 0; attempt < 5; attempt++) {
+        if (attempt > 0) report::note("disc: sector %d, try %d", static_cast<int>(offset), attempt + 1);
         if (CdControl(CdlSetloc, &at, nullptr) && CdRead(count, to, CdlModeSpeed) && CdReadSync(0, nullptr) == 0) return true;
     }
     return false;
@@ -39,13 +41,16 @@ int scaled(const andesite::Num& v) { return static_cast<int>(andesite::scaledNum
 
 void Sounds::load(const andesite::GameData& data) {
     SpuInit();
-    if (!CdInit()) return;
+    if (!CdInit()) {
+        report::note("no answer from the disc drive");
+        return;
+    }
     for (const andesite::SoundDef& d : data.sounds().sounds)
         if (d.event == "Music") songVolume_ = std::min(4096, scaled(d.volume));
     setVolumes(effects_, music_);
     CdlFILE file;
     if (CdSearchFile(&file, "\\SOUNDS.BIN;1") == nullptr) {
-        printf("[psx] no sounds on the disc\n");
+        report::note("no sounds on the disc");
         return;
     }
     constexpr int Chunk = 16; // sectors at a time
@@ -83,7 +88,7 @@ void Sounds::load(const andesite::GameData& data) {
     for (uint32_t at = 0; at < sectors; at += Chunk) {
         const int count = static_cast<int>(std::min<uint32_t>(Chunk, sectors - at));
         if (!readSectors(file.pos, first + at, count, buffer.data())) {
-            printf("[psx] the sounds could not be read\n");
+            report::note("sounds: sector %d could not be read", static_cast<int>(first + at));
             return;
         }
         SpuSetTransferStartAddr(sound::FirstAddress + at * sound::Sector);

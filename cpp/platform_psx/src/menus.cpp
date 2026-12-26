@@ -90,7 +90,7 @@ void Menus::layOut() {
         for (int i = 0; i < MaxHeroSkills && i < static_cast<int>(sim_.data().progression().skills.size()); i++) add(Left, 144 + i * 22, 11, 10, What::Skill, i);
         break;
     case Page::Game:
-        for (int i = 0; i < 5; i++) add(Middle - 60, 70 + i * 20, 120, 14, static_cast<What>(static_cast<int>(What::Resume) + i), 0);
+        for (int i = 0; i < 6; i++) add(Middle - 60, 60 + i * 20, 120, 14, static_cast<What>(static_cast<int>(What::Resume) + i), 0);
         break;
     case Page::Ending:
         add(Middle - 60, 172, 120, 14, What::Resume, 0);
@@ -158,10 +158,10 @@ void Menus::act(bool second) {
         return;
     }
     if (cell.what == What::Music || cell.what == What::Effects) return;
-    if (cell.what == What::Resume || cell.what == What::Save || cell.what == What::Leave) {
+    if (cell.what == What::Resume || cell.what == What::Save || cell.what == What::Log || cell.what == What::Leave) {
         if (second) return;
-        if (cell.what != What::Resume) wish_ = cell.what == What::Save ? Wish::Save : Wish::Leave;
-        if (cell.what != What::Save) close();
+        if (cell.what != What::Resume) wish_ = cell.what == What::Save ? Wish::Save : cell.what == What::Log ? Wish::Log : Wish::Leave;
+        if (cell.what == What::Resume || cell.what == What::Leave) close();
         return;
     }
     const Item* item = itemAt(cell);
@@ -329,7 +329,7 @@ void Menus::drawOptions(Screen& screen) {
             screen.bar(c.x - 1, c.y - 1, c.w + 2, c.h + 2, i == cursor_ ? style::Chosen : style::Rim.shaded(60));
             continue;
         }
-        const char* name = c.what == What::Resume ? (page_ == Page::Ending ? "Keep playing" : "Resume") : c.what == What::Save ? "Save" : "Leave game";
+        const char* name = c.what == What::Resume ? (page_ == Page::Ending ? "Keep playing" : "Resume") : c.what == What::Save ? "Save" : c.what == What::Log ? "Log (QR code)" : "Leave game";
         screen.text(Middle, c.y + 3, name, i == cursor_ ? style::Chosen : style::Dim, Align::Center);
         if (i != cursor_) continue;
         screen.bar(c.x, c.y, c.w, c.h, {58, 44, 30});

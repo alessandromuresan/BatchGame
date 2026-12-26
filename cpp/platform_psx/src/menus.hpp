@@ -15,7 +15,7 @@ class Menus {
 public:
     enum class Page : uint8_t { None, Inventory, Character, Game, Buy, Sell, Ending };
     /// What only the caller can do.
-    enum class Wish : uint8_t { None, Save, Leave };
+    enum class Wish : uint8_t { None, Save, Leave, Log };
 
     Menus(Simulation& sim, const ItemLook& look) : sim_(sim), look_(look) {}
 
@@ -33,7 +33,7 @@ public:
 
 private:
     /// Something the cursor can be on.
-    enum class What : uint8_t { Worn, Bag, Stock, Potion, Stat, Skill, Resume, Music, Effects, Save, Leave };
+    enum class What : uint8_t { Worn, Bag, Stock, Potion, Stat, Skill, Resume, Music, Effects, Save, Log, Leave };
     struct Cell {
         int16_t x, y;
         uint8_t w, h;

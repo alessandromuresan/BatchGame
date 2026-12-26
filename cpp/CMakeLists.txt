@@ -95,7 +95,7 @@ if(BATCHGAME_BUILD_TESTS)
   add_executable(bg_tests tests/test_main.cpp tests/test_fixed.cpp tests/test_containers.cpp tests/test_ledger.cpp tests/test_gameplay.cpp tests/test_cross.cpp tests/test_3d.cpp tests/test_net.cpp tests/test_world.cpp
     tests/andesite/test_world.cpp tests/andesite/test_session.cpp tests/andesite/test_solo.cpp
     tests/andesite/test_combat.cpp tests/andesite/test_items.cpp tests/andesite/test_ui.cpp tests/andesite/test_audio.cpp
-    tests/andesite/test_art.cpp)
+    tests/andesite/test_art.cpp platform_psx/src/qr.cpp)
   target_link_libraries(bg_tests PRIVATE bg_shooter bg_andesite doctest::doctest)
   target_compile_definitions(bg_tests PRIVATE ANDESITE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/andesite/data" ANDESITE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/andesite/assets" ANDESITE_PSX_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/platform_psx/models")
   target_include_directories(bg_tests PRIVATE platform_psx/src) # the format of the PlayStation's models
