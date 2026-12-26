@@ -1,0 +1,18 @@
+# The tuning data, inside the executable. In GameData::FileNames order.
+.macro file name, path
+    .global \name\()_begin
+    .global \name\()_end
+\name\()_begin:
+    .incbin "\path"
+\name\()_end:
+.endm
+
+.section .rodata.tuning, "a"
+file data_characters, "characters.json"
+file data_abilities, "abilities.json"
+file data_levels, "levels.json"
+file data_items, "items.json"
+file data_progression, "progression.json"
+file data_npcs, "npcs.json"
+file data_demo, "demo.json"
+file data_sounds, "sounds.json"

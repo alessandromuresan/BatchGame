@@ -1,0 +1,38 @@
+#pragma once
+#include <memory>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+
+template <class>
+class function;
+
+/// The callable always lives on the heap; not copyable (the game only moves them).
+template <class R, class... A>
+class function<R(A...)> {
+public:
+    function() = default;
+    template <class F>
+        requires(!is_same_v<remove_cvref_t<F>, function>)
+    function(F&& f) : call_(new Holder<remove_cvref_t<F>>(std::forward<F>(f))) {}
+    function(function&&) = default;
+    function& operator=(function&&) = default;
+    explicit operator bool() const { return static_cast<bool>(call_); }
+    R operator()(A... a) const { return call_->call(std::forward<A>(a)...); }
+
+private:
+    struct Base {
+        virtual ~Base() = default;
+        virtual R call(A... a) = 0;
+    };
+    template <class F>
+    struct Holder final : Base {
+        F f;
+        explicit Holder(F g) : f(std::move(g)) {}
+        R call(A... a) override { return f(std::forward<A>(a)...); }
+    };
+    unique_ptr<Base> call_;
+};
+
+} // namespace std

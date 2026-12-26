@@ -31,7 +31,7 @@ target_link_libraries(bg_shooter PUBLIC bg_engine)
 batchgame_warnings(bg_shooter)
 
 # ---- andesite: the ARPG port (templated on the simulation scalar) ---------------------------
-add_library(bg_andesite andesite/src/data.cpp andesite/src/area_gen.cpp andesite/src/world.cpp)
+add_library(bg_andesite andesite/src/data.cpp andesite/src/data_files.cpp andesite/src/area_gen.cpp andesite/src/world.cpp)
 target_include_directories(bg_andesite PUBLIC andesite/include)
 target_link_libraries(bg_andesite PUBLIC bg_engine)
 batchgame_warnings(bg_andesite)

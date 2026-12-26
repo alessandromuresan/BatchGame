@@ -1,0 +1,183 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <new>
+#include <string_view>
+#include <utility>
+
+namespace std {
+
+/// Up to 15 characters are stored inline (like the PC's): the game looks things up by short names.
+class string {
+public:
+    static constexpr size_t npos = static_cast<size_t>(-1);
+    using value_type = char;
+
+    string() { inline_[0] = '\0'; }
+    string(const char* s) : string(string_view(s)) {}
+    string(const char* s, size_t n) : string(string_view(s, n)) {}
+    explicit string(string_view s) : string() { append(s); }
+    string(size_t n, char c) : string() {
+        reserve(n);
+        while (n-- > 0) push_back(c);
+    }
+    string(const string& o) : string() { append(o); }
+    string(string&& o) noexcept : string() { take(o); }
+    ~string() { release(); }
+    string& operator=(const string& o) {
+        if (this != &o) {
+            clear();
+            append(o);
+        }
+        return *this;
+    }
+    string& operator=(string&& o) noexcept {
+        if (this != &o) {
+            release();
+            take(o);
+        }
+        return *this;
+    }
+    string& operator=(const char* s) { return *this = string(s); }
+
+    const char* c_str() const { return data_; }
+    const char* data() const { return data_; }
+    char* data() { return data_; }
+    size_t size() const { return size_; }
+    size_t length() const { return size_; }
+    bool empty() const { return size_ == 0; }
+    char* begin() { return data_; }
+    char* end() { return data_ + size_; }
+    const char* begin() const { return data_; }
+    const char* end() const { return data_ + size_; }
+    char& operator[](size_t i) { return data_[i]; }
+    const char& operator[](size_t i) const { return data_[i]; }
+    char& back() { return data_[size_ - 1]; }
+    operator string_view() const { return {data_, size_}; }
+
+    void clear() {
+        size_ = 0;
+        data_[0] = '\0';
+    }
+    void reserve(size_t n) {
+        if (n <= capacity_) return;
+        char* const to = static_cast<char*>(::operator new(n + 1));
+        for (size_t i = 0; i <= size_; i++) to[i] = data_[i];
+        if (data_ != inline_) ::operator delete(data_);
+        data_ = to;
+        capacity_ = n;
+    }
+    void push_back(char c) {
+        if (size_ == capacity_) reserve(capacity_ * 2);
+        data_[size_++] = c;
+        data_[size_] = '\0';
+    }
+    void resize(size_t n, char c = '\0') {
+        while (size_ < n) push_back(c);
+        size_ = n;
+        data_[n] = '\0';
+    }
+    string& append(string_view s) {
+        if (size_ + s.size() > capacity_) {
+            // `s` may be part of this string: copy it before the old buffer goes.
+            const string copy = fresh(s);
+            reserve(std::max(size_ + s.size(), capacity_ * 2));
+            return addUnchecked(copy);
+        }
+        return addUnchecked(s);
+    }
+    string& assign(const char* s, size_t n) { return *this = string(s, n); }
+    string& operator+=(string_view s) { return append(s); }
+    string& operator+=(const char* s) { return append(s); }
+    string& operator+=(const string& s) { return append(s); }
+    string& operator+=(char c) {
+        push_back(c);
+        return *this;
+    }
+    string substr(size_t at, size_t n = npos) const { return string(string_view(*this).substr(at, n)); }
+    size_t find(char c, size_t from = 0) const {
+        for (size_t i = from; i < size_; i++)
+            if (data_[i] == c) return i;
+        return npos;
+    }
+
+    friend bool operator==(const string& a, const string& b) { return string_view(a) == string_view(b); }
+    friend bool operator==(const string& a, const char* b) { return string_view(a) == string_view(b); }
+    friend bool operator==(const string& a, string_view b) { return string_view(a) == b; }
+
+private:
+    static string fresh(string_view s) {
+        string out;
+        out.reserve(s.size());
+        out.addUnchecked(s);
+        return out;
+    }
+    string& addUnchecked(string_view s) {
+        for (size_t i = 0; i < s.size(); i++) data_[size_ + i] = s[i];
+        size_ += s.size();
+        data_[size_] = '\0';
+        return *this;
+    }
+    void release() {
+        if (data_ != inline_) ::operator delete(data_);
+        data_ = inline_;
+        size_ = 0;
+        capacity_ = InlineCapacity;
+        inline_[0] = '\0';
+    }
+    /// `this` must be empty and inline.
+    void take(string& o) {
+        if (o.data_ == o.inline_) {
+            addUnchecked(o);
+        } else {
+            data_ = o.data_;
+            size_ = o.size_;
+            capacity_ = o.capacity_;
+            o.data_ = o.inline_;
+        }
+        o.size_ = 0;
+        o.capacity_ = InlineCapacity;
+        o.inline_[0] = '\0';
+    }
+
+    static constexpr size_t InlineCapacity = 15;
+    char* data_ = inline_;
+    size_t size_ = 0;
+    size_t capacity_ = InlineCapacity;
+    char inline_[InlineCapacity + 1];
+};
+
+inline string operator+(string a, string_view b) {
+    a += b;
+    return a;
+}
+inline string operator+(string a, const string& b) {
+    a += b;
+    return a;
+}
+inline string operator+(string a, const char* b) {
+    a += b;
+    return a;
+}
+inline string operator+(string a, char b) {
+    a += b;
+    return a;
+}
+inline string operator+(const char* a, const string& b) { return string(a) + b; }
+
+template <class I>
+    requires(is_integral_v<I>)
+string to_string(I value) {
+    char digits[24];
+    size_t at = sizeof digits;
+    const bool negative = value < 0;
+    uint64_t left = negative ? 0 - static_cast<uint64_t>(value) : static_cast<uint64_t>(value);
+    do {
+        digits[--at] = static_cast<char>('0' + left % 10);
+        left /= 10;
+    } while (left != 0);
+    if (negative) digits[--at] = '-';
+    return string(digits + at, sizeof digits - at);
+}
+
+} // namespace std

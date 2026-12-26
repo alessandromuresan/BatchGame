@@ -1,0 +1,32 @@
+#pragma once
+#include <cstddef>
+#include <utility>
+#include <vector>
+
+namespace std {
+
+/// A handful of entries, looked up rarely: a plain list, in insertion order (not sorted!).
+template <class K, class V>
+class map {
+public:
+    using value_type = pair<K, V>;
+    V& operator[](const K& key) {
+        for (auto& [k, v] : items_)
+            if (k == key) return v;
+        return items_.emplace_back(key, V{}).second;
+    }
+    const value_type* find(const K& key) const {
+        const value_type* i = begin();
+        while (i != end() && !(i->first == key)) ++i;
+        return i;
+    }
+    size_t size() const { return items_.size(); }
+    bool empty() const { return items_.empty(); }
+    const value_type* begin() const { return items_.begin(); }
+    const value_type* end() const { return items_.end(); }
+
+private:
+    vector<value_type> items_;
+};
+
+} // namespace std

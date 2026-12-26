@@ -127,6 +127,26 @@ The shooter executable, `batchgame`, is only built on request (`-DBATCHGAME_BUIL
 
 Tested with MinGW-w64 GCC 12.2 (everything) and MSVC 19.52 (engine, game and tests).
 
+### PlayStation 1 (`cpp/platform_psx/`)
+
+A test disc that runs the real Andesite simulation on a PlayStation 1, drawn as boxes, and shows how
+long a tick takes and how much memory is used. It needs [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK)
+0.24 (its release includes the compiler), and makes `andesite.bin` and `andesite.cue`:
+
+```sh
+cmake -S cpp/platform_psx -B cpp/build-psx -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=<PSn00bSDK>/lib/libpsn00b/cmake/sdk.cmake
+cmake --build cpp/build-psx
+```
+
+D-pad: walk. Cross: attack the nearest enemy. Square, Circle, Triangle, L1: skills. Select: next region.
+Until a button is pressed the hero cannot die. `-DANDESITE_TOUR=ON` makes a disc that plays by itself,
+three seconds in every region, and logs the timings to the debug console.
+
+- `std/` is the part of the C++ standard library the simulation needs (the SDK has no containers).
+- `src/gte.hpp` drives the geometry coprocessor directly. The SDK's own library for it (`psxgte`) is
+  not linked, because parts of it come from Sony's.
+- The tuning JSON is embedded in the executable; `GameData::parse` reads it without a file system.
+
 ## Andesite Sun port (`cpp/andesite/`)
 
 Andesite Sun is an isometric action RPG first written in Unreal Engine 5. This is a port of its

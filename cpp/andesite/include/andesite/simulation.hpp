@@ -19,8 +19,8 @@
 #include "andesite/save.hpp"
 #include "andesite/snapshot.hpp"
 #include "andesite/world.hpp"
-#include "bg/server.hpp"
 #include "bg/sim.hpp"
+#include "bg/simulation.hpp"
 
 namespace andesite {
 

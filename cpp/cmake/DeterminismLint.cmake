@@ -13,6 +13,7 @@ set(files
   engine/include/bg/net.hpp
   engine/include/bg/server.hpp
   engine/include/bg/sim.hpp
+  engine/include/bg/simulation.hpp
   engine/include/bg/vec2.hpp
   engine/include/bg/vec3.hpp
   engine/include/bg/delta.hpp

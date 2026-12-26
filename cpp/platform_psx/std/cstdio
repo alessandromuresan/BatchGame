@@ -1,0 +1,11 @@
+#pragma once
+#include <stdio.h>
+
+// There are no streams. "stderr" is the debug console, and what the crash screen shows.
+#define stderr nullptr
+
+namespace std {
+using ::printf;
+using ::snprintf;
+int fprintf(void*, const char* format, ...); // runtime.cpp
+} // namespace std

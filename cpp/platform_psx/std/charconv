@@ -1,0 +1,21 @@
+#pragma once
+
+namespace std {
+
+struct from_chars_result {
+    const char* ptr;
+};
+inline from_chars_result from_chars(const char* first, const char* last, unsigned& value, int base) {
+    unsigned v = 0;
+    const char* at = first;
+    for (; at != last; ++at) {
+        const char c = *at;
+        const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 99;
+        if (digit >= base) break;
+        v = v * static_cast<unsigned>(base) + static_cast<unsigned>(digit);
+    }
+    if (at != first) value = v;
+    return {at};
+}
+
+} // namespace std

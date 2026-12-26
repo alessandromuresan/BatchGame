@@ -1,0 +1,14 @@
+#pragma once
+#include <stdlib.h>
+
+namespace std {
+using ::free;
+using ::malloc;
+[[noreturn]] inline void abort() {
+    ::abort();
+    __builtin_unreachable();
+}
+constexpr int abs(int v) { return v < 0 ? -v : v; }
+constexpr long abs(long v) { return v < 0 ? -v : v; }
+constexpr long long abs(long long v) { return v < 0 ? -v : v; }
+} // namespace std

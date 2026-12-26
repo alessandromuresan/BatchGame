@@ -240,7 +240,7 @@ struct ScalarOps<Fixed<F>> {
     static constexpr uint16_t toQuarter(S v) {
         int32_t q = v.raw;
         if constexpr (quarterShift > 0) q = (v.raw + (int32_t{1} << (quarterShift - 1))) >> quarterShift;
-        return static_cast<uint16_t>(std::clamp(q, 0, 65535));
+        return static_cast<uint16_t>(std::clamp<int32_t>(q, 0, 65535));
     }
     static constexpr S fromQuarter(uint16_t q) { return S::fromRaw(static_cast<int32_t>(q) << quarterShift); }
 

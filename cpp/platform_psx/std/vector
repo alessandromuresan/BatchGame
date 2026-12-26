@@ -1,0 +1,159 @@
+#pragma once
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <memory>
+#include <new>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+
+template <class T>
+class vector {
+public:
+    using value_type = T;
+    using size_type = size_t;
+    using iterator = T*;
+    using const_iterator = const T*;
+    using reference = T&;
+    using const_reference = const T&;
+
+    vector() = default;
+    explicit vector(size_t n) { resize(n); }
+    vector(size_t n, const T& v) { assign(n, v); }
+    vector(initializer_list<T> list) { append(list.begin(), list.end()); }
+    template <class I>
+        requires(!is_integral_v<I>)
+    vector(I first, I last) { append(first, last); }
+    vector(const vector& o) { append(o.begin(), o.end()); }
+    vector(vector&& o) noexcept : data_(std::exchange(o.data_, nullptr)), size_(std::exchange(o.size_, 0)), capacity_(std::exchange(o.capacity_, 0)) {}
+    ~vector() {
+        clear();
+        ::operator delete(data_);
+    }
+    vector& operator=(const vector& o) {
+        if (this != &o) {
+            clear();
+            append(o.begin(), o.end());
+        }
+        return *this;
+    }
+    vector& operator=(vector&& o) noexcept {
+        if (this != &o) {
+            clear();
+            ::operator delete(data_);
+            data_ = std::exchange(o.data_, nullptr);
+            size_ = std::exchange(o.size_, 0);
+            capacity_ = std::exchange(o.capacity_, 0);
+        }
+        return *this;
+    }
+    vector& operator=(initializer_list<T> list) {
+        clear();
+        append(list.begin(), list.end());
+        return *this;
+    }
+
+    size_t size() const { return size_; }
+    size_t capacity() const { return capacity_; }
+    bool empty() const { return size_ == 0; }
+    T* data() { return data_; }
+    const T* data() const { return data_; }
+    T* begin() { return data_; }
+    T* end() { return data_ + size_; }
+    const T* begin() const { return data_; }
+    const T* end() const { return data_ + size_; }
+    T& operator[](size_t i) { return data_[i]; }
+    const T& operator[](size_t i) const { return data_[i]; }
+    T& front() { return data_[0]; }
+    const T& front() const { return data_[0]; }
+    T& back() { return data_[size_ - 1]; }
+    const T& back() const { return data_[size_ - 1]; }
+
+    void reserve(size_t n) {
+        if (n > capacity_) relocate(n);
+    }
+    void push_back(const T& v) { emplace_back(v); }
+    void push_back(T&& v) { emplace_back(std::move(v)); }
+    template <class... A>
+    T& emplace_back(A&&... a) {
+        if (size_ == capacity_) {
+            // The arguments may refer to our own elements: build the new one before moving them.
+            T item(std::forward<A>(a)...);
+            relocate(capacity_ < 4 ? 4 : capacity_ + capacity_ / 2);
+            ::new (static_cast<void*>(data_ + size_)) T(std::move(item));
+        } else {
+            ::new (static_cast<void*>(data_ + size_)) T(std::forward<A>(a)...);
+        }
+        return data_[size_++];
+    }
+    void pop_back() { std::destroy_at(data_ + --size_); }
+    void clear() {
+        std::destroy(begin(), end());
+        size_ = 0;
+    }
+    void resize(size_t n) {
+        reserve(n);
+        while (size_ > n) pop_back();
+        while (size_ < n) ::new (static_cast<void*>(data_ + size_++)) T();
+    }
+    void assign(size_t n, const T& v) {
+        const T copy = v;
+        clear();
+        reserve(n);
+        while (size_ < n) ::new (static_cast<void*>(data_ + size_++)) T(copy);
+    }
+    template <class I>
+        requires(!is_integral_v<I>)
+    void assign(I first, I last) {
+        clear();
+        append(first, last);
+    }
+    T* erase(const T* first, const T* last) {
+        T* const to = data_ + (first - data_);
+        if (first == last) return to;
+        T* out = to;
+        for (T* from = data_ + (last - data_); from != end(); ++from, ++out) *out = std::move(*from);
+        while (end() != out) pop_back();
+        return to;
+    }
+    T* erase(const T* at) { return erase(at, at + 1); }
+    /// At the end only, which is all the game does.
+    template <class I>
+    void insert(const T* at, I first, I last) {
+        if (at != end()) __builtin_trap();
+        append(first, last);
+    }
+    void swap(vector& o) noexcept {
+        std::swap(data_, o.data_);
+        std::swap(size_, o.size_);
+        std::swap(capacity_, o.capacity_);
+    }
+
+    friend bool operator==(const vector& a, const vector& b) { return a.size_ == b.size_ && std::equal(a.begin(), a.end(), b.begin()); }
+
+private:
+    template <class I>
+    void append(I first, I last) {
+        reserve(size_ + static_cast<size_t>(last - first));
+        for (; first != last; ++first) emplace_back(*first);
+    }
+    void relocate(size_t n) {
+        T* const to = static_cast<T*>(::operator new(n * sizeof(T)));
+        for (size_t i = 0; i < size_; i++) {
+            ::new (static_cast<void*>(to + i)) T(std::move(data_[i]));
+            std::destroy_at(data_ + i);
+        }
+        ::operator delete(data_);
+        data_ = to;
+        capacity_ = n;
+    }
+
+    T* data_ = nullptr;
+    size_t size_ = 0;
+    size_t capacity_ = 0;
+};
+
+} // namespace std

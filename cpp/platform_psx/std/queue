@@ -1,0 +1,27 @@
+#pragma once
+#include <algorithm>
+#include <vector>
+
+namespace std {
+
+template <class T, class C = vector<T>, class F = detail::Less>
+class priority_queue {
+public:
+    bool empty() const { return items_.empty(); }
+    size_t size() const { return items_.size(); }
+    const T& top() const { return items_.front(); }
+    void push(const T& v) {
+        items_.push_back(v);
+        std::push_heap(items_.begin(), items_.end(), less_);
+    }
+    void pop() {
+        std::pop_heap(items_.begin(), items_.end(), less_);
+        items_.pop_back();
+    }
+
+private:
+    C items_;
+    F less_;
+};
+
+} // namespace std

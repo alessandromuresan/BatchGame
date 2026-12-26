@@ -1,0 +1,40 @@
+#pragma once
+#include <algorithm>
+#include <cstddef>
+
+namespace std {
+
+class string_view {
+public:
+    static constexpr size_t npos = static_cast<size_t>(-1);
+    constexpr string_view() = default;
+    constexpr string_view(const char* s, size_t n) : data_(s), size_(n) {}
+    constexpr string_view(const char* s) : data_(s), size_(length(s)) {}
+
+    static constexpr size_t length(const char* s) {
+        size_t n = 0;
+        while (s[n] != '\0') n++;
+        return n;
+    }
+    constexpr const char* data() const { return data_; }
+    constexpr size_t size() const { return size_; }
+    constexpr bool empty() const { return size_ == 0; }
+    constexpr const char* begin() const { return data_; }
+    constexpr const char* end() const { return data_ + size_; }
+    constexpr char operator[](size_t i) const { return data_[i]; }
+    constexpr void remove_prefix(size_t n) {
+        data_ += n;
+        size_ -= n;
+    }
+    constexpr string_view substr(size_t at, size_t n = npos) const {
+        at = std::min(at, size_);
+        return {data_ + at, std::min(n, size_ - at)};
+    }
+    friend constexpr bool operator==(string_view a, string_view b) { return a.size_ == b.size_ && std::equal(a.begin(), a.end(), b.begin()); }
+
+private:
+    const char* data_ = nullptr;
+    size_t size_ = 0;
+};
+
+} // namespace std

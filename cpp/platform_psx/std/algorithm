@@ -1,0 +1,143 @@
+#pragma once
+#include <cstddef>
+#include <initializer_list>
+#include <utility>
+
+namespace std {
+
+template <class T>
+constexpr const T& min(const T& a, const T& b) { return b < a ? b : a; }
+template <class T>
+constexpr const T& max(const T& a, const T& b) { return a < b ? b : a; }
+template <class T>
+constexpr T min(initializer_list<T> list) {
+    const T* best = list.begin();
+    for (const T* i = best + 1; i != list.end(); ++i)
+        if (*i < *best) best = i;
+    return *best;
+}
+template <class T>
+constexpr T max(initializer_list<T> list) {
+    const T* best = list.begin();
+    for (const T* i = best + 1; i != list.end(); ++i)
+        if (*best < *i) best = i;
+    return *best;
+}
+template <class T>
+constexpr const T& clamp(const T& v, const T& lo, const T& hi) { return v < lo ? lo : hi < v ? hi : v; }
+
+template <class I, class F>
+constexpr I find_if(I first, I last, F f) {
+    while (first != last && !f(*first)) ++first;
+    return first;
+}
+template <class I, class T>
+constexpr I find(I first, I last, const T& v) {
+    while (first != last && !(*first == v)) ++first;
+    return first;
+}
+template <class I, class F>
+constexpr bool any_of(I first, I last, F f) { return std::find_if(first, last, f) != last; }
+template <class I, class F>
+constexpr bool all_of(I first, I last, F f) {
+    for (; first != last; ++first)
+        if (!f(*first)) return false;
+    return true;
+}
+template <class I, class F>
+constexpr ptrdiff_t count_if(I first, I last, F f) {
+    ptrdiff_t n = 0;
+    for (; first != last; ++first) n += f(*first) ? 1 : 0;
+    return n;
+}
+
+template <class I, class F>
+constexpr I remove_if(I first, I last, F f) {
+    first = std::find_if(first, last, f);
+    if (first == last) return first;
+    for (I i = first; ++i != last;)
+        if (!f(*i)) *first++ = std::move(*i);
+    return first;
+}
+template <class I, class T>
+constexpr I remove(I first, I last, const T& v) {
+    return std::remove_if(first, last, [&v](const auto& item) { return item == v; });
+}
+
+template <class I, class O>
+constexpr O copy(I first, I last, O out) {
+    for (; first != last; ++first, ++out) *out = *first;
+    return out;
+}
+template <class I, class N, class O>
+constexpr O copy_n(I first, N n, O out) {
+    for (; n > 0; --n, ++first, ++out) *out = *first;
+    return out;
+}
+template <class I, class T>
+constexpr void fill(I first, I last, const T& v) {
+    for (; first != last; ++first) *first = v;
+}
+template <class I>
+constexpr void reverse(I first, I last) {
+    while (first != last && first != --last) std::swap(*first++, *last);
+}
+template <class I, class J>
+constexpr bool equal(I a, I aEnd, J b) {
+    for (; a != aEnd; ++a, ++b)
+        if (!(*a == *b)) return false;
+    return true;
+}
+
+// ---- heaps, and a sort made from one (in place, never quadratic) ----
+
+namespace detail {
+struct Less {
+    template <class A, class B>
+    constexpr bool operator()(const A& a, const B& b) const { return a < b; }
+};
+template <class I, class F>
+constexpr void siftDown(I first, ptrdiff_t at, ptrdiff_t n, F& less) {
+    auto item = std::move(first[at]);
+    while (true) {
+        ptrdiff_t child = 2 * at + 1;
+        if (child >= n) break;
+        if (child + 1 < n && less(first[child], first[child + 1])) child++;
+        if (!less(item, first[child])) break;
+        first[at] = std::move(first[child]);
+        at = child;
+    }
+    first[at] = std::move(item);
+}
+} // namespace detail
+
+template <class I, class F>
+constexpr void push_heap(I first, I last, F less) {
+    ptrdiff_t at = last - first - 1;
+    auto item = std::move(first[at]);
+    while (at > 0 && less(first[(at - 1) / 2], item)) {
+        first[at] = std::move(first[(at - 1) / 2]);
+        at = (at - 1) / 2;
+    }
+    first[at] = std::move(item);
+}
+template <class I, class F>
+constexpr void pop_heap(I first, I last, F less) {
+    const ptrdiff_t n = last - first - 1;
+    if (n <= 0) return;
+    std::swap(first[0], first[n]);
+    detail::siftDown(first, 0, n, less);
+}
+template <class I, class F>
+constexpr void sort(I first, I last, F less) {
+    const ptrdiff_t n = last - first;
+    for (ptrdiff_t i = n / 2 - 1; i >= 0; i--) detail::siftDown(first, i, n, less);
+    for (ptrdiff_t end = n - 1; end > 0; end--) {
+        std::swap(first[0], first[end]);
+        detail::siftDown(first, 0, end, less);
+    }
+}
+template <class I>
+constexpr void sort(I first, I last) { std::sort(first, last, detail::Less{}); }
+
+} // namespace std

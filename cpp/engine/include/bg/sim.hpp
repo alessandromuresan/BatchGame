@@ -66,7 +66,7 @@ public:
         }
     }
     void add(int32_t v) { add(static_cast<uint32_t>(v)); }
-    void add(bool v) { add(v ? 1u : 0u); }
+    void add(bool v) { add(static_cast<uint32_t>(v ? 1 : 0)); }
     uint64_t value() const { return hash_; }
 
 private:

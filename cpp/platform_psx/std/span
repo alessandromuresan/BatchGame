@@ -1,0 +1,42 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <type_traits>
+
+namespace std {
+
+template <class T>
+class span {
+public:
+    using element_type = T;
+    using value_type = remove_cv_t<T>;
+    constexpr span() = default;
+    constexpr span(T* data, size_t size) : data_(data), size_(size) {}
+    constexpr span(T* first, T* last) : data_(first), size_(static_cast<size_t>(last - first)) {}
+    template <size_t N>
+    constexpr span(T (&items)[N]) : data_(items), size_(N) {}
+    /// Anything contiguous: vector, array, string, FixedVector, another span.
+    template <class C>
+        requires(requires(C& c) { static_cast<T*>(c.data()); c.size(); })
+    constexpr span(C&& c) : data_(c.data()), size_(c.size()) {}
+
+    constexpr T* data() const { return data_; }
+    constexpr size_t size() const { return size_; }
+    constexpr bool empty() const { return size_ == 0; }
+    constexpr T* begin() const { return data_; }
+    constexpr T* end() const { return data_ + size_; }
+    constexpr T& operator[](size_t i) const { return data_[i]; }
+    constexpr span first(size_t n) const { return {data_, n}; }
+    constexpr span subspan(size_t at) const { return {data_ + at, size_ - at}; }
+    constexpr span subspan(size_t at, size_t n) const { return {data_ + at, n}; }
+
+private:
+    T* data_ = nullptr;
+    size_t size_ = 0;
+};
+template <class T, size_t N>
+span(T (&)[N]) -> span<T>;
+template <class C>
+span(C&&) -> span<remove_pointer_t<decltype(declval<C&>().data())>>;
+
+} // namespace std

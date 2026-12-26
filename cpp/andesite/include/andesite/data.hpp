@@ -5,9 +5,11 @@
 // Every number is an exact decimal (Num). Simulation code converts with num<S>(...), so a
 // tuning value means the same thing in fixed point on every machine; presentation code may
 // convert to floats with toFloat (render side only).
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "bg/fixed.hpp"
@@ -322,8 +324,14 @@ struct SoundsDef {
 
 class GameData {
 public:
-    /// Loads every file in `directory` (andesite/data). Throws on missing files or bad JSON.
-    /// Fills `result` from the JSON files in a directory. What is wrong is logged.
+    /// The JSON files, in the order parse() takes their texts (the content hash depends on it).
+    static constexpr std::array<const char*, 8> FileNames{"characters.json",  "abilities.json", "levels.json", "items.json",
+                                                          "progression.json", "npcs.json",      "demo.json",   "sounds.json"};
+    using Texts = std::array<std::string_view, FileNames.size()>;
+
+    /// Fills `result` from the contents of the files. What is wrong is logged.
+    static bg::Error parse(const Texts& texts, GameData* result);
+    /// The same, reading the files from a directory (data_files.cpp; needs a file system).
     static bg::Error load(const std::string& directory, GameData* result);
 
     /// Built-in minimal data (tests that do not care about the real tuning).

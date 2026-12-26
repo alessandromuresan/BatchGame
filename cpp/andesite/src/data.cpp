@@ -1,8 +1,6 @@
 #include "andesite/data.hpp"
 
 #include <algorithm>
-#include <fstream>
-#include <sstream>
 #include <utility>
 
 #include "bg/fixed.hpp"
@@ -376,6 +374,40 @@ struct DataLoader {
         return s;
     }
 
+    /// Reads one file (an index into GameData::FileNames).
+    static Error document(size_t file, const Value& v, GameData* result) {
+        GameData& d = *result;
+        switch (file) {
+        case 0:
+            for (const Value& c : v["Characters"].items()) d.characters_.push_back(character(c));
+            break;
+        case 1:
+            for (const Value& a : v["Abilities"].items()) d.abilities_.push_back(ability(a));
+            break;
+        case 2:
+            get(v["Hub"], "DisplayName", d.hub_.displayName);
+            if (v["Hub"].has("Theme")) d.hub_.theme = theme(v["Hub"]["Theme"]);
+            get(v["Ending"], "Title", d.ending_.title);
+            get(v["Ending"], "Message", d.ending_.message);
+            for (const Value& l : v["Levels"].items()) d.levels_.push_back(level(l));
+            break;
+        case 3: return items(v, &d.items_);
+        case 4: return progression(v, &d.progression_);
+        case 5:
+            for (const Value& n : v["Npcs"].items()) d.npcs_.push_back(npc(n));
+            break;
+        case 6:
+            get(v, "Enabled", d.demo_.enabled);
+            get(v, "Levels", d.demo_.levels);
+            get(v, "EndTitle", d.demo_.endTitle);
+            get(v, "EndMessage", d.demo_.endMessage);
+            break;
+        case 7: d.sounds_ = sounds(v); break;
+        default: break;
+        }
+        return Error::None;
+    }
+
     /// The tuning must fit the fixed capacities of the simulation (DataLimits).
     static Error checkLimits(const GameData& d) {
         auto check = [](size_t value, size_t limit, const char* what) {
@@ -401,16 +433,7 @@ struct DataLoader {
 };
 
 namespace {
-Error readText(const std::string& path, std::string* result) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return Error::NotFound;
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    *result = buffer.str();
-    return Error::None;
-}
-
-void hashInto(uint64_t& h, const std::string& text) {
+void hashInto(uint64_t& h, std::string_view text) {
     for (unsigned char c : text) {
         h ^= c;
         h *= 1099511628211ULL;
@@ -418,45 +441,21 @@ void hashInto(uint64_t& h, const std::string& text) {
 }
 } // namespace
 
-Error GameData::load(const std::string& directory, GameData* result) {
+Error GameData::parse(const Texts& texts, GameData* result) {
     GameData& d = *result;
     d = GameData{};
     d.contentHash_ = 14695981039346656037ULL;
-    // In this order: the content hash depends on it.
-    Value characters, abilities, levels, items, progression, npcs, demo, sounds;
-    const std::pair<const char*, Value*> files[] = {
-        {"characters.json", &characters},   {"abilities.json", &abilities}, {"levels.json", &levels}, {"items.json", &items},
-        {"progression.json", &progression}, {"npcs.json", &npcs},           {"demo.json", &demo},     {"sounds.json", &sounds},
-    };
-    for (const auto& [name, document] : files) {
-        const std::string path = directory + "/" + name;
-        std::string text;
-        Error e = readText(path, &text);
-        if (e == Error::None) {
-            hashInto(d.contentHash_, text);
-            e = bg::json::parse(text, document);
-        }
+    // One document at a time: the parsed JSON is several times larger than its text.
+    for (size_t i = 0; i < texts.size(); i++) {
+        hashInto(d.contentHash_, texts[i]);
+        Value document;
+        Error e = bg::json::parse(texts[i], &document);
+        if (e == Error::None) e = DataLoader::document(i, document, &d);
         if (e != Error::None) {
-            bg::logError("data", (path + ": " + bg::errorText(e)).c_str());
+            bg::logError("data", (std::string(FileNames[i]) + ": " + bg::errorText(e)).c_str());
             return e;
         }
     }
-
-    for (const Value& v : characters["Characters"].items()) d.characters_.push_back(DataLoader::character(v));
-    for (const Value& v : abilities["Abilities"].items()) d.abilities_.push_back(DataLoader::ability(v));
-    DataLoader::get(levels["Hub"], "DisplayName", d.hub_.displayName);
-    if (levels["Hub"].has("Theme")) d.hub_.theme = DataLoader::theme(levels["Hub"]["Theme"]);
-    DataLoader::get(levels["Ending"], "Title", d.ending_.title);
-    DataLoader::get(levels["Ending"], "Message", d.ending_.message);
-    for (const Value& v : levels["Levels"].items()) d.levels_.push_back(DataLoader::level(v));
-    if (Error e = DataLoader::items(items, &d.items_); e != Error::None) return e;
-    if (Error e = DataLoader::progression(progression, &d.progression_); e != Error::None) return e;
-    for (const Value& v : npcs["Npcs"].items()) d.npcs_.push_back(DataLoader::npc(v));
-    DataLoader::get(demo, "Enabled", d.demo_.enabled);
-    DataLoader::get(demo, "Levels", d.demo_.levels);
-    DataLoader::get(demo, "EndTitle", d.demo_.endTitle);
-    DataLoader::get(demo, "EndMessage", d.demo_.endMessage);
-    d.sounds_ = DataLoader::sounds(sounds);
     return DataLoader::checkLimits(d);
 }
 

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<iso_project>
+	<track type="data">
+		<identifiers
+			system			="PLAYSTATION"
+			volume			="ANDESITE"
+			volume_set		="ANDESITE"
+			publisher		="ANDESITE"
+			data_preparer	="PSN00BSDK"
+			application		="PLAYSTATION"
+			copyright		="NONE"
+		/>
+		<directory_tree>
+			<file name="SYSTEM.CNF"		type="data" source="${PROJECT_SOURCE_DIR}/system.cnf" />
+			<file name="ANDESITE.EXE"	type="data" source="andesite.exe" />
+			<dummy sectors="1024"/>
+		</directory_tree>
+	</track>
+</iso_project>
