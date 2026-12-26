@@ -8,6 +8,8 @@
 
 namespace psx::effects {
 
+/// Under someone or something, soft at its edge. `strength`: how much it takes away, of 255.
+void shadow(Screen& screen, int x, int y, int radius, int strength);
 /// A projectile, its tail (as a vector along its flight) and its light on the floor.
 void bolt(Screen& screen, int x, int y, int tailX, int tailY, Rgb color, uint32_t time);
 /// A wave that runs out over the ground to `radius`.

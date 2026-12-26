@@ -180,6 +180,9 @@ three seconds in every region, and logs the timings to the debug console.
 - **Sound.** All effects lie in the sound chip's memory from the start (`tools/psx_sounds.py` makes
   `models/sounds.bin`; run it after changing one), and `src/director.cpp` plays them by the PC's rules.
   The song is an audio track of the disc.
+- **Light.** Lamps (the hero's, torches, portals, spells, the boss's glow) light the corners of floors and
+  walls, and each character as a whole. Shadows are soft spots on the ground, away from the hero's lamp;
+  the biome's fog is a haze over the far half of the picture. No bloom and no cast shadows.
 - The disc runs at 60 frames a second, or at a steady 30 (two ticks each) when a frame needs longer.
 - The tuning JSON is embedded in the executable; `GameData::parse` reads it without a file system.
 

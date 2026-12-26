@@ -31,11 +31,14 @@ public:
     /// sees of the ground is a trapezoid, wider away from it.
     static bool visible(int x, int y, int size);
 
-private:
     /// Light as a multiple of a surface's colour, 4096 = 1.
     struct Shine {
         int r, g, b;
     };
+    /// What falls on something there; after `draw`, relative to the hero.
+    Shine shineAt(int x, int y) const;
+
+private:
     struct Lamp {
         int x, y;       // from the hero
         Shine shine;
@@ -54,11 +57,10 @@ private:
         bool lit;
         Shine shine;
     };
-    static constexpr int MaxLamps = 10, MaxGates = 8;
+    static constexpr int MaxLamps = 16, MaxGates = 8;
     static constexpr int Piece = 500, Sight = 1500, Across = 2 * Sight / Piece + 2;
 
     void addLamp(andesite::Point at, Shine shine, int radius);
-    Shine shineAt(int x, int y) const;
     static uint32_t tint(Rgb color, const Shine& shine);
     const Corner& corner(int x, int y); // absolute, in pieces
 
@@ -82,7 +84,7 @@ private:
     const andesite::Region* region_ = nullptr;
     andesite::Point center_;
     uint32_t time_ = 0;
-    Rgb floorColor_{}, wallColor_{}, stoneColor_{}, accent_{};
+    Rgb fogColor_{}, floorColor_{}, wallColor_{}, stoneColor_{}, accent_{};
     Shine ambient_{};
     Lamp lamps_[MaxLamps];
     int lampCount_ = 0;

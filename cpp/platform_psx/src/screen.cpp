@@ -8,7 +8,7 @@ namespace {
 
 /// Video memory right of the two frames: the textures' page and, below it, their colours.
 /// How the GPU mixes what is half-transparent. It goes by the last textured primitive: the floor's.
-constexpr int Additive = 1;
+constexpr int Additive = 1, Subtractive = 2;
 constexpr int PageX = 640, PageY = 0, ColorsX = 640, ColorsY = 256;
 constexpr int FontX = 704, FontY = 0; // its colours are in the same row as the textures'
 
@@ -59,9 +59,11 @@ void Screen::beginFrame() {
     ClearOTagR(buffers_[current_].order, Depths);
     next_ = buffers_[current_].primitives;
     skipped_ = 0;
+    blendMode(Additive, ShadowOnGround); // after the shadows: what comes first is drawn last
 }
 
 void Screen::endFrame() {
+    blendMode(Subtractive, ShadowOnGround);
     DrawSync(0);
     VSync(0);
     Buffer& b = buffers_[current_];
@@ -139,6 +141,23 @@ void Screen::glow(const gte::ScreenPoint (&at)[4], const uint32_t (&color)[4], i
     }
     link(w, 8, depth);
 }
+
+void Screen::blendMode(int mode, int depth) {
+    DR_TPAGE* p = allocate<DR_TPAGE>();
+    if (p == nullptr) return;
+    setDrawTPage(p, 0, 1, getTPage(0, mode, PageX, PageY));
+    link(reinterpret_cast<uint32_t*>(p), 1, depth);
+}
+
+void Screen::shadow(const gte::ScreenPoint (&at)[4], const uint32_t (&color)[4]) { glow(at, color, ShadowOnGround); }
+
+void Screen::haze(Rgb color) {
+    const uint32_t top = static_cast<uint32_t>(color.r | color.g << 8 | color.b << 16);
+    constexpr int16_t Right = Width, Middle = Height * 9 / 16;
+    glow({{0, 0}, {Right, 0}, {0, Middle}, {Right, Middle}}, {top, top, 0, 0}, UnderOverlay);
+}
+
+void Screen::setBackground(Rgb color) { setRGB0(&buffers_[current_].draw, color.r, color.g, color.b); }
 
 void Screen::glowLine(const gte::ScreenPoint& a, const gte::ScreenPoint& b, uint32_t colorA, uint32_t colorB, int depth) {
     if (outside(a, b, a, b)) return;

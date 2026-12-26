@@ -25,6 +25,7 @@ public:
         bool dead = false;
         andesite::Action action = andesite::Action::None;
         uint8_t actionSeq = 0;
+        int light[3] = {4096, 4096, 4096}; // red, green and blue that fall on it, 4096 = 1
     };
     /// Call before drawing a frame, with the ticks since the last one.
     void beginFrame(int ticks);

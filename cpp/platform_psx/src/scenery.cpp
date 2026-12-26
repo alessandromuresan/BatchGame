@@ -6,6 +6,7 @@
 #include "bg/fixed.hpp"
 #include "camera.hpp"
 #include "directions.hpp"
+#include "effects.hpp"
 #include "runtime.hpp"
 
 namespace psx {
@@ -88,6 +89,9 @@ void Scenery::begin(const andesite::Region& region, Point center, uint32_t time)
         wallColor_ = toRgb(region.theme.wallColor);
         stoneColor_ = toRgb(region.theme.obstacleColor);
         accent_ = toRgb(region.theme.accentColor);
+        // FogDensity 0.04 is the usual one.
+        const auto density = static_cast<int>(region.theme.fogDensity.num * 1000 / region.theme.fogDensity.den);
+        fogColor_ = toRgb(region.theme.fogColor).shaded(std::min(200, density * 100 / 40));
     }
     center_ = center;
     time_ = time;
@@ -110,6 +114,8 @@ void Scenery::draw(Screen& screen) {
         const int flicker = 3400 + static_cast<int>(scramble(static_cast<uint32_t>(t.x * 31 + t.y) + time_ / 5) & 511);
         addLamp(t, {accent_.r * flicker >> 8, accent_.g * flicker >> 8, accent_.b * flicker >> 8}, 800);
     }
+    screen.setBackground(fogColor_.shaded(45));
+    screen.haze(fogColor_.shaded(70));
     setWorldCamera();
     projectCorners();
     if (region_->kind == RegionKind::Hub) hub(screen);
@@ -283,6 +289,11 @@ void Scenery::model(Screen& screen, scenery::Model which, Point at, int dirX, in
 void Scenery::props(Screen& screen) {
     using namespace scenery;
     auto seen = [&](Point p, int size) { return visible(p.x - center_.x, p.y - center_.y, size); };
+    // All shadows first, while the camera is the world's.
+    for (const Prop& p : region_->layout.props) {
+        const int size = p.kind == PropKind::Pillar || p.kind == PropKind::Boulder ? 130 : p.kind == PropKind::Rubble || p.kind == PropKind::Bones ? 0 : 80;
+        if (size > 0 && seen(p.position, 150)) effects::shadow(screen, p.position.x - center_.x, p.position.y - center_.y, size * p.scalePercent / 100, 44);
+    }
     if (region_->kind == RegionKind::Hub) {
         if (seen(region_->ringCenter, 700)) model(screen, Sun, region_->ringCenter, 4096, 0);
         for (const andesite::Circle& b : region_->blockers)

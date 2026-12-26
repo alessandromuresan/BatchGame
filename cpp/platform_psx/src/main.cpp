@@ -82,7 +82,11 @@ public:
         scenery_.load(data_scenery_begin);
         // Worked out once: it takes square roots.
         for (const AbilityStats& a : data.abilities()) abilityColors_.push_back(psx::toRgb(a.projectileColor));
-        for (const CharacterStats& c : data.characters()) characterColors_.push_back(psx::toRgb(c.projectileColor));
+        for (const CharacterStats& c : data.characters()) {
+            characterColors_.push_back(psx::toRgb(c.projectileColor));
+            const int strength = static_cast<int>(roundNum(c.glowIntensity));
+            glows_.push_back({psx::toRgb(c.glowColor), std::min(5000, strength * 250), strength > 0 ? static_cast<int>(roundNum(c.glowRadius)) : 0});
+        }
     }
 
     /// `ticks`: how many the simulation ran since the last frame.
@@ -101,6 +105,27 @@ public:
         for (const Effect& e : sim.effects())
             if (e.region == region.index && e.kind == EffectKind::Burst)
                 scenery_.addLight({e.x / 16, e.y / 16}, abilityColor(e.ability), 5000 * (e.life - e.age) / std::max(1, e.life), e.radius * 2);
+        // Then what else shines, as far as there are lamps left.
+        const auto& stats = sim.data().characters();
+        for (const Enemy<S>& e : sim.enemies()) {
+            const Glow& glow = glows_[static_cast<size_t>(e.character)];
+            if (e.region != region.index || e.dead || glow.radius == 0) continue;
+            const Point at = Motion<S>::toPoint(e.position);
+            const Direction dir = directions.of(e.facing);
+            const int ahead = stats[static_cast<size_t>(e.character)].radius() * 8 / 5;
+            scenery_.addLight({at.x + (ahead * dir.x >> 12), at.y + (ahead * dir.y >> 12)}, glow.color, glow.strength, glow.radius);
+        }
+        int flying = 0;
+        for (const Projectile<S>& p : sim.projectiles())
+            if (p.region == region.index && flying < 5 && visible(Motion<S>::toPoint(p.position))) {
+                scenery_.addLight(Motion<S>::toPoint(p.position), projectileColor(p), 2600, 450);
+                flying++;
+            }
+        if (region.kind == RegionKind::Hub)
+            for (const Npc& n : sim.npcs()) {
+                const NpcDef& def = sim.data().npcs()[static_cast<size_t>(n.def)];
+                scenery_.addLight({n.position.x + static_cast<int>(roundNum(def.emberX)), n.position.y + static_cast<int>(roundNum(def.emberY))}, psx::toRgb(def.emberColor), 3000, 800);
+            }
         scenery_.draw(screen);
 
         psx::setWorldCamera();
@@ -118,9 +143,7 @@ public:
         for (const Projectile<S>& p : sim.projectiles()) {
             const Point at = Motion<S>::toPoint(p.position);
             if (p.region != region.index || !visible(at)) continue;
-            // The caster's own colour wins, as on the PC.
-            Rgb color = p.character >= 0 ? characterColors_[static_cast<size_t>(p.character)] : Rgb{};
-            if (color.r == 0 && color.g == 0 && color.b == 0) color = abilityColor(p.ability);
+            const Rgb color = projectileColor(p);
             psx::effects::bolt(screen, at.x - center_.x, at.y - center_.y, O::floorToInt(O::mulInt(p.velocity.x, 6)), O::floorToInt(O::mulInt(p.velocity.y, 6)), color, time_ + p.id);
         }
 
@@ -135,9 +158,13 @@ public:
             psx::Hud::overhead(screen, head, O::floorToInt(O::mulInt(e.attr.health, 16)), O::floorToInt(O::mulInt(e.attr.maxHealth, 16)));
         }
 
+        for (const Npc* n : npcs_) shadow(screen, n->position, 45);
+        for (const Enemy<S>& e : sim.enemies())
+            if (e.region == region.index && !e.dead) shadow(screen, Motion<S>::toPoint(e.position), stats[static_cast<size_t>(e.character)].radius() * 4 / 3);
+        shadow(screen, center_, 50);
+
         // Characters last: drawing them takes the camera over.
         characters_.beginFrame(ticks);
-        const auto& stats = sim.data().characters();
         for (const Npc* n : npcs_) {
             const NpcDef& def = sim.data().npcs()[static_cast<size_t>(n->def)];
             const auto angle = static_cast<Angle16>(def.yaw.num * 65536 / (360 * def.yaw.den));
@@ -205,13 +232,26 @@ private:
         if (e.kind == EffectKind::Burst) psx::effects::burst(screen, x, y, e.radius, age, abilityColor(e.ability));
         else psx::effects::impact(screen, x, y, e.radius, age, abilityColor(e.ability), e.id);
     }
+    /// The caster's own colour wins, as on the PC.
+    Rgb projectileColor(const Projectile<S>& p) const {
+        const Rgb own = p.character >= 0 ? characterColors_[static_cast<size_t>(p.character)] : Rgb{};
+        return own.r == 0 && own.g == 0 && own.b == 0 ? abilityColor(p.ability) : own;
+    }
+    struct Glow {
+        Rgb color;
+        int strength, radius;
+    };
     struct Who {
         int key, character;
     };
+    void shadow(psx::Screen& screen, Point p, int radius) const {
+        if (visible(p)) psx::effects::shadow(screen, p.x - center_.x, p.y - center_.y, radius, 60);
+    }
     void character(psx::Screen& screen, Who who, Point p, Angle16 facing, bool dead, Action action, uint8_t actionSeq) {
         if (!visible(p)) return;
         const Direction dir = directions.of(facing);
-        characters_.draw(screen, {who.key, who.character, p.x, p.y, p.x - center_.x, p.y - center_.y, dir.x, dir.y, dead, action, actionSeq});
+        const auto shine = scenery_.shineAt(p.x - center_.x, p.y - center_.y);
+        characters_.draw(screen, {who.key, who.character, p.x, p.y, p.x - center_.x, p.y - center_.y, dir.x, dir.y, dead, action, actionSeq, {shine.r, shine.g, shine.b}});
     }
     static int heroCharacter(const std::vector<CharacterStats>& all) {
         for (size_t i = 0; i < all.size(); i++)
@@ -238,6 +278,7 @@ private:
     Label labels_[16];
     int labelCount_ = 0;
     std::vector<Rgb> abilityColors_, characterColors_;
+    std::vector<Glow> glows_; // by character; radius 0 = none
 };
 
 /// Collects what the display shows.

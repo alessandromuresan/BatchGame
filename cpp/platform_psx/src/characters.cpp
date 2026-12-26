@@ -75,8 +75,6 @@ void Characters::load(const void* data, const andesite::GameData& game) {
 
 void Characters::beginFrame(int ticks) {
     // The scenery uses lights of its own.
-    gte::setLightColor(3000, 3000, 3000);
-    gte::setAmbient(1900, 1900, 1900);
     frame_++;
     ticks_ = ticks;
 }
@@ -206,6 +204,11 @@ bool Characters::draw(Screen& screen, const Body& body) {
         }
         gte::transform<true>(column[3], p.move);
     }
+    // Never quite dark: one has to see what is coming. Nor white right beside a lamp.
+    int shine[3];
+    for (int i = 0; i < 3; i++) shine[i] = std::clamp(body.light[i], 1800, 5600);
+    gte::setLightColor(shine[0] * 2300 >> 12, shine[1] * 2300 >> 12, shine[2] * 2300 >> 12);
+    gte::setAmbient(shine[0] * 1450 >> 12, shine[1] * 1450 >> 12, shine[2] * 1450 >> 12);
     group = first;
     for (int g = 0; g < entry.count; g++, group = model::File::next(*group)) {
         const Placed& p = placed[g];

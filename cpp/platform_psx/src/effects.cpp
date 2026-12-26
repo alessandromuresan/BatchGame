@@ -50,6 +50,24 @@ int pixels(int size, int depth) { return size * 386 / std::max(1, depth); }
 
 } // namespace
 
+void shadow(Screen& screen, int x, int y, int radius, int strength) {
+    // The hero carries the light, so it falls away from the hero.
+    const int far = std::max(1, std::max(std::abs(x), std::abs(y))), away = std::min(radius * 3 / 4, far / 8);
+    x += x * away / far;
+    y += y * away / far;
+    constexpr int Rim = 6;
+    gte::Vertex v[9] = {};
+    gte::ScreenPoint p[9];
+    for (int i = 0; i < Rim; i++) {
+        const Direction d = around(i, Rim);
+        v[i] = vertex(x + (radius * d.x >> 12), y + (radius * d.y >> 12), 0);
+    }
+    v[Rim] = vertex(x, y, 0);
+    for (int i = 0; i < 9; i += 3) gte::project3(v + i, p + i);
+    const auto dark = static_cast<uint32_t>(strength) * 0x010101u;
+    for (int i = 0; i < Rim; i += 2) screen.shadow({p[i], p[Rim], p[i + 1], p[(i + 2) % Rim]}, {0, dark, 0, 0});
+}
+
 void bolt(Screen& screen, int x, int y, int tailX, int tailY, Rgb color, uint32_t time) {
     pool(screen, x, y, 130, lit(color, 1800));
     gte::ScreenPoint head, tail;
