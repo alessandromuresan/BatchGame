@@ -427,7 +427,7 @@ int main() {
         for (const BossCredited& e : events.bosses.all()) hud.victory(data.characters()[static_cast<size_t>(e.boss)].displayName.c_str(), static_cast<uint32_t>(at));
     };
     bool timings = false;
-    Meter ticks, draws;
+    Meter ticks, draws, gpu;
     int tick = 0, frames = 0, framesPerSecond = 0, tourUntil = 180;
     uint32_t tickTime = 0, drawTime = 0;
     char lines[3][48] = {};
@@ -472,6 +472,7 @@ int main() {
             for (int i = 0; i < 3; i++) screen.text(16, 54 + 11 * i, lines[i]);
         drawTime = watch.elapsed();
         draws.add(drawTime);
+        gpu.add(psx::Screen::gpuTime());
         const unsigned primitives = static_cast<unsigned>(screen.bytesUsed());
         screen.endFrame();
         if (halfRate > 0 && VSync(-1) - now < 2) VSync(0);
@@ -482,6 +483,7 @@ int main() {
                 second = now;
                 ticks.close();
                 draws.close();
+                gpu.close();
                 framesPerSecond = frames;
                 frames = 0;
             }
@@ -489,10 +491,11 @@ int main() {
             shownRegion = region.index;
             snprintf(lines[0], sizeof lines[0], "Tick %u.%u ms, at most %u.%u", ticks.average() / 1000, ticks.average() / 100 % 10, ticks.worst() / 1000,
                      ticks.worst() / 100 % 10);
-            snprintf(lines[1], sizeof lines[1], "Draw %u.%u ms, %d frames/s, %u ticks/s", draws.average() / 1000, draws.average() / 100 % 10, framesPerSecond, ticks.count());
+            snprintf(lines[1], sizeof lines[1], "Draw %u.%u ms, GPU %u.%u, %d fps, %u ticks", draws.average() / 1000, draws.average() / 100 % 10,
+                     gpu.average() / 1000, gpu.average() / 100 % 10, framesPerSecond, ticks.count());
             snprintf(lines[2], sizeof lines[2], "Heap %u KB, %d enemies", static_cast<unsigned>(psx::heapUsed() / 1024), here);
-            if (Tour) printf("[psx] region %d, %d enemies: tick %u us (max %u), draw %u us, %d fps, %u ticks/s, heap %u, peak %u, primitives %u, skipped %d\n", region.index,
-                   here, ticks.average(), ticks.worst(), draws.average(), framesPerSecond, ticks.count(), static_cast<unsigned>(psx::heapUsed()),
+            if (Tour) printf("[psx] region %d, %d enemies: tick %u us (max %u), draw %u us, gpu %u us (max %u), %d fps, %u ticks/s, heap %u, peak %u, primitives %u, skipped %d\n", region.index,
+                   here, ticks.average(), ticks.worst(), draws.average(), gpu.average(), gpu.worst(), framesPerSecond, ticks.count(), static_cast<unsigned>(psx::heapUsed()),
                    static_cast<unsigned>(psx::heapPeak()), primitives, screen.skipped());
         }
     }

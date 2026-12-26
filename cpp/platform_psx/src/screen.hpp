@@ -66,6 +66,8 @@ public:
     /// Adds a colour to the whole picture.
     void wash(uint8_t r, uint8_t g, uint8_t b);
 
+    /// How long the GPU took to draw the last finished frame (Stopwatch units). It works beside the CPU.
+    static uint32_t gpuTime();
     size_t bytesUsed() const { return static_cast<size_t>(next_ - buffers_[current_].primitives); }
     int skipped() const { return skipped_; } // primitives that did not fit
 

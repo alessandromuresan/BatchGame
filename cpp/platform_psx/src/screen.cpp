@@ -1,5 +1,7 @@
 #include "screen.hpp"
 
+#include "runtime.hpp"
+
 namespace psx {
 
 namespace {
@@ -20,8 +22,23 @@ FastMemory& fast() { return *reinterpret_cast<FastMemory*>(0x1F800000); }
 
 } // namespace
 
+namespace {
+Stopwatch gpuWatch;
+volatile bool gpuBusy = false;
+volatile uint32_t gpuLast = 0;
+/// From an interrupt, when the GPU has nothing left to do.
+void gpuDone() {
+    if (!gpuBusy) return; // pictures being loaded
+    gpuLast = gpuWatch.elapsed();
+    gpuBusy = false;
+}
+} // namespace
+
+uint32_t Screen::gpuTime() { return gpuLast; }
+
 void Screen::open() {
     ResetGraph(0);
+    DrawSyncCallback(gpuDone);
     SetVideoMode(MODE_NTSC); // 60 frames a second, the simulation's tick rate, on any console
     for (int i = 0; i < 2; i++) {
         Buffer& b = buffers_[i];
@@ -49,6 +66,8 @@ void Screen::endFrame() {
     VSync(0);
     Buffer& b = buffers_[current_];
     PutDispEnv(&b.display);
+    gpuWatch.start();
+    gpuBusy = true;
     DrawOTagEnv(&b.order[Depths - 1], &b.draw);
     SetDispMask(1);
     current_ ^= 1;
