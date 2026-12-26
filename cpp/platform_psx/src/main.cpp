@@ -1,5 +1,6 @@
 // Andesite Sun on the PlayStation 1: the test disc. The real simulation, called directly, with
-// one region in memory, drawn as boxes. It shows how long a tick takes and how much memory is used.
+// one region in memory; low-poly characters in a world of boxes. It shows how long a tick takes
+// and how much memory is used.
 //
 //   d-pad                          walk
 //   Cross                          primary attack (the nearest enemy)
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "andesite/simulation.hpp"
+#include "characters.hpp"
 #include "runtime.hpp"
 #include "screen.hpp"
 
@@ -27,6 +29,7 @@ TUNING(data_progression)
 TUNING(data_npcs)
 TUNING(data_demo)
 TUNING(data_sounds)
+TUNING(data_models)
 #undef TUNING
 
 namespace {
@@ -163,7 +166,15 @@ public:
         psx::gte::setCamera({{{-2896, 2896, 0}, {-2373, -2373, -2349}, {1661, 1661, -3355}}}, 0, 0, 1600);
     }
 
-    void draw(psx::Screen& screen, const Simulation& sim) {
+    void load(const void* models, const GameData& data) {
+        characters_.load(models, data);
+        psx::Characters::setLights();
+    }
+
+    /// `ticks`: how many the simulation ran since the last frame.
+    void draw(psx::Screen& screen, const Simulation& sim, int ticks) {
+        setCamera();
+        characters_.beginFrame(ticks);
         const HeroState<S>& hero = sim.heroes()[Hero];
         const Region& region = sim.world().region(hero.motion.region);
         center_ = Motion<S>::toPoint(hero.motion.position);
@@ -180,7 +191,7 @@ public:
         for (const GroundItem& g : sim.groundItems())
             if (g.region == region.index) put(screen, g.position, 18, 18, {240, 210, 60});
         if (region.kind == RegionKind::Hub)
-            for (const Npc& n : sim.npcs()) put(screen, n.position, n.radius, 180, {70, 200, 90});
+            for (const Npc& n : sim.npcs()) npcs_.push_back(&n);
 
         for (const Effect& e : sim.effects()) {
             if (e.region != region.index || e.kind == EffectKind::Telegraph) continue;
@@ -191,30 +202,44 @@ public:
         for (const Projectile<S>& p : sim.projectiles())
             if (p.region == region.index) put(screen, Motion<S>::toPoint(p.position), 16, 32, {255, 150, 40}, 90);
 
+        // Characters last: drawing them takes the camera over.
+        const auto& stats = sim.data().characters();
+        for (const Npc* n : npcs_) {
+            const NpcDef& def = sim.data().npcs()[static_cast<size_t>(n->def)];
+            const auto angle = static_cast<Angle16>(def.yaw.num * 65536 / (360 * def.yaw.den));
+            character(screen, {2000 + n->def, sim.data().characterIndex(def.character)}, n->position, angle, false, n->action, n->actionSeq);
+        }
+        npcs_.clear();
         for (const Enemy<S>& e : sim.enemies()) {
             if (e.region != region.index) continue;
-            const CharacterStats& stats = sim.data().characters()[static_cast<size_t>(e.character)];
-            const Rgb color = e.dead ? Rgb{70, 40, 40} : e.boss ? Rgb{190, 60, 220} : e.action != Action::None && e.actionSeq % 2 == 1 ? Rgb{240, 80, 50} : Rgb{200, 50, 50};
-            character(screen, Motion<S>::toPoint(e.position), e.facing, e.radius, e.dead ? 20 : stats.halfHeight() * 2, color);
+            character(screen, {e.id, e.character}, Motion<S>::toPoint(e.position), e.facing, e.dead, e.action, e.actionSeq);
         }
-        character(screen, center_, hero.motion.facing, World::HeroRadius, hero.alive() ? 180 : 20, {90, 150, 255});
+        character(screen, {-2, heroCharacter(stats)}, center_, hero.motion.facing, !hero.alive(), hero.action, hero.actionSeq);
     }
 
 private:
-    bool visible(Point p, int margin = 0) const {
-        return std::abs(p.x - center_.x) < SightRadius + margin && std::abs(p.y - center_.y) < SightRadius + margin;
+    /// Whether something this far around a point can be on the screen: what the camera sees of the
+    /// ground is a trapezoid, wider away from it (margins for height included).
+    bool visible(Point p, int size = 100) const {
+        const int dx = p.x - center_.x, dy = p.y - center_.y;
+        const int ahead = (dx + dy) * 181 >> 8, right = (dy - dx) * 181 >> 8;
+        return ahead > -950 - size && ahead < 820 + size && std::abs(right) < 720 + size + (ahead * 61 >> 8);
     }
     void put(psx::Screen& screen, Point p, int half, int height, Rgb color, int bottom = 0) const {
         if (visible(p)) screen.box(p.x - center_.x, p.y - center_.y, bottom, half, half, height, color);
     }
-    void character(psx::Screen& screen, Point p, Angle16 facing, int radius, int height, Rgb color) const {
+    struct Who {
+        int key, character;
+    };
+    void character(psx::Screen& screen, Who who, Point p, Angle16 facing, bool dead, Action action, uint8_t actionSeq) {
         if (!visible(p)) return;
-        const auto [dx, dy] = directions.of(facing);
-        const int x = p.x - center_.x, y = p.y - center_.y;
-        screen.box(x, y, 0, radius * 3 / 5, radius, height, color, dx, dy);
-        // Something in front, to see where it looks.
-        const int reach = radius;
-        screen.box(x + (reach * dx >> 12), y + (reach * dy >> 12), height / 2, 14, 14, height / 5 + 1, color.shaded(140), dx, dy);
+        const Direction dir = directions.of(facing);
+        characters_.draw(screen, {who.key, who.character, p.x, p.y, p.x - center_.x, p.y - center_.y, dir.x, dir.y, dead, action, actionSeq});
+    }
+    static int heroCharacter(const std::vector<CharacterStats>& all) {
+        for (size_t i = 0; i < all.size(); i++)
+            if (all[i].id == "Hero") return static_cast<int>(i);
+        return 0;
     }
 
     void hub(psx::Screen& screen, const Region& region) const {
@@ -227,7 +252,7 @@ private:
         for (int i = 0; i < 48; i++) {
             const Direction dir = directions.of(static_cast<Angle16>(i * 65536 / 48));
             const Point p{region.ringCenter.x + (region.ringRadius * dir.x >> 12), region.ringCenter.y + (region.ringRadius * dir.y >> 12)};
-            if (visible(p)) screen.box(p.x - center_.x, p.y - center_.y, 0, 50, 230, 300, wall, dir.x, dir.y);
+            if (visible(p, 250)) screen.box(p.x - center_.x, p.y - center_.y, 0, 50, 230, 300, wall, dir.x, dir.y);
         }
     }
 
@@ -244,23 +269,29 @@ private:
             for (int x = x0; x <= x1; x++) {
                 if (!grid.isOpen(x, y)) continue;
                 for (int i = 0; i < pieces * pieces; i++) tile(screen, x * pieces + i % pieces, y * pieces + i / pieces, piece, floor);
-                const int left = x * cell - center_.x, top = y * cell - center_.y;
                 for (int i = 0; i < pieces; i++) {
                     const int along = piece * i + piece / 2;
+                    auto wallAt = [&](int offX, int offY, int halfX, int halfY, int height) {
+                        const Point p{x * cell + offX, y * cell + offY};
+                        if (visible(p, piece / 2)) screen.box(p.x - center_.x, p.y - center_.y, 0, halfX, halfY, height, wall);
+                    };
                     // The two walls nearest the camera are left out: they would hide the hero.
-                    if (!grid.isOpen(x + 1, y)) screen.box(left + cell + Thickness, top + along, 0, Thickness, piece / 2, WallHeight, wall);
-                    if (!grid.isOpen(x, y + 1)) screen.box(left + along, top + cell + Thickness, 0, piece / 2, Thickness, WallHeight, wall);
-                    if (!grid.isOpen(x - 1, y)) screen.box(left - Thickness, top + along, 0, Thickness, piece / 2, 30, wall);
-                    if (!grid.isOpen(x, y - 1)) screen.box(left + along, top - Thickness, 0, piece / 2, Thickness, 30, wall);
+                    if (!grid.isOpen(x + 1, y)) wallAt(cell + Thickness, along, Thickness, piece / 2, WallHeight);
+                    if (!grid.isOpen(x, y + 1)) wallAt(along, cell + Thickness, piece / 2, Thickness, WallHeight);
+                    if (!grid.isOpen(x - 1, y)) wallAt(-Thickness, along, Thickness, piece / 2, 30);
+                    if (!grid.isOpen(x, y - 1)) wallAt(along, -Thickness, piece / 2, Thickness, 30);
                 }
             }
     }
     void tile(psx::Screen& screen, int x, int y, int size, Rgb color) const {
+        if (!visible({x * size + size / 2, y * size + size / 2}, size * 3 / 4)) return;
         const int left = x * size - center_.x, top = y * size - center_.y;
         screen.ground(left, top, left + size, top + size, (x + y) % 2 == 0 ? color : color.shaded(112));
     }
 
     Point center_;
+    psx::Characters characters_;
+    std::vector<const Npc*> npcs_;
 };
 
 /// Average and worst over the last second.
@@ -304,7 +335,6 @@ int main() {
     screen.open();
     psx::Stopwatch::setup();
     pad.open();
-    View::setCamera();
     directions.build();
 
     loading("READING DATA...");
@@ -338,19 +368,23 @@ int main() {
            static_cast<unsigned>(psx::heapPeak()));
 
     View view;
+    view.load(data_models_begin, data);
     Controls controls;
     Meter ticks, draws;
     int tick = 0, frames = 0, framesPerSecond = 0, tourUntil = 180;
     uint32_t tickTime = 0, drawTime = 0;
-    int last = VSync(-1), second = last;
+    char lines[4][48] = {};
+    int shownRegion = -1;
+    int halfRate = 0, second = VSync(-1);
     while (true) {
         const int now = VSync(-1);
-        // Two ticks a frame (30 frames a second) only when one tick and a frame's drawing do not
-        // fit in 1/60 s. After a single late frame, catching up would only make the next one late
-        // too. Slower still than that: the game slows down.
-        const bool fits = psx::Stopwatch::toMicroseconds(tickTime + drawTime) < 15000;
-        const int due = fits ? 1 : std::clamp(now - last, 1, 2);
-        last = now;
+        // 60 frames a second with a tick each, or 30 with two when a tick and the drawing do not fit
+        // in 1/60 s. Back to 60 only after half a second with time to spare: a steady 30 looks
+        // better than a mixture. Slower still than that: the game slows down.
+        const uint32_t busy = psx::Stopwatch::toMicroseconds(tickTime + drawTime);
+        if (busy > 15000) halfRate = 30;
+        else if (halfRate > 0 && busy < 14000) halfRate--;
+        const int due = halfRate > 0 ? 2 : 1;
 
         pad.poll();
         if (pad.everUsed()) sim.setGodMode(Hero, false);
@@ -359,7 +393,6 @@ int main() {
             const int next = (sim.heroes()[Hero].motion.region + 1) % sim.world().regionCount();
             loading("TRAVELLING...");
             sim.teleport(Hero, next, sim.world().region(next).arrival);
-            last = VSync(-1);
         }
         for (int i = 0; i < due; i++) {
             const bg::PlayerInput<HeroCommand> input[] = {{Hero, sim.sanitize(controls.build(pad, sim))}};
@@ -371,20 +404,12 @@ int main() {
 
         watch.start();
         screen.beginFrame();
-        view.draw(screen, sim);
+        view.draw(screen, sim, due);
         const HeroState<S>& hero = sim.heroes()[Hero];
         const Region& region = sim.world().region(hero.motion.region);
         int here = 0;
         for (const Enemy<S>& e : sim.enemies()) here += e.region == region.index && !e.dead ? 1 : 0;
-        char line[64];
-        snprintf(line, sizeof line, "%s", region.displayName.c_str());
-        screen.text(16, 16, line);
-        snprintf(line, sizeof line, "TICK %u.%u MS  MAX %u.%u", ticks.average() / 1000, ticks.average() / 100 % 10, ticks.worst() / 1000, ticks.worst() / 100 % 10);
-        screen.text(16, 26, line);
-        snprintf(line, sizeof line, "DRAW %u.%u MS  FPS %d  TICKS/S %u", draws.average() / 1000, draws.average() / 100 % 10, framesPerSecond, ticks.count());
-        screen.text(16, 36, line);
-        snprintf(line, sizeof line, "HEAP %u KB  ENEMIES %d", static_cast<unsigned>(psx::heapUsed() / 1024), here);
-        screen.text(16, 46, line);
+        for (int i = 0; i < 4; i++) screen.text(16, 16 + 10 * i, lines[i]);
         const int life = O::floorToInt(hero.attr.health), maxLife = std::max(1, O::floorToInt(hero.attr.maxHealth));
         const int mana = O::floorToInt(hero.attr.mana), maxMana = std::max(1, O::floorToInt(hero.attr.maxMana));
         screen.bar(16, 212, std::clamp(life * 100 / maxLife, 0, 100), 6, {200, 40, 40});
@@ -393,14 +418,24 @@ int main() {
         draws.add(drawTime);
         const unsigned primitives = static_cast<unsigned>(screen.bytesUsed());
         screen.endFrame();
+        if (halfRate > 0 && VSync(-1) - now < 2) VSync(0);
 
         frames++;
-        if (now - second >= 60) {
-            second = now;
-            ticks.close();
-            draws.close();
-            framesPerSecond = frames;
-            frames = 0;
+        if (now - second >= 60 || shownRegion != region.index) {
+            if (now - second >= 60) {
+                second = now;
+                ticks.close();
+                draws.close();
+                framesPerSecond = frames;
+                frames = 0;
+            }
+            // Formatting text is slow, so only when there is something new to say.
+            shownRegion = region.index;
+            snprintf(lines[0], sizeof lines[0], "%s", region.displayName.c_str());
+            snprintf(lines[1], sizeof lines[1], "TICK %u.%u MS  MAX %u.%u", ticks.average() / 1000, ticks.average() / 100 % 10, ticks.worst() / 1000,
+                     ticks.worst() / 100 % 10);
+            snprintf(lines[2], sizeof lines[2], "DRAW %u.%u MS  FPS %d  TICKS/S %u", draws.average() / 1000, draws.average() / 100 % 10, framesPerSecond, ticks.count());
+            snprintf(lines[3], sizeof lines[3], "HEAP %u KB  ENEMIES %d", static_cast<unsigned>(psx::heapUsed() / 1024), here);
             if (Tour) printf("[psx] region %d, %d enemies: tick %u us (max %u), draw %u us, %d fps, %u ticks/s, heap %u, peak %u, primitives %u, skipped %d\n", region.index,
                    here, ticks.average(), ticks.worst(), draws.average(), framesPerSecond, ticks.count(), static_cast<unsigned>(psx::heapUsed()),
                    static_cast<unsigned>(psx::heapPeak()), primitives, screen.skipped());

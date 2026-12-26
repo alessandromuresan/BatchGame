@@ -1,0 +1,43 @@
+{
+  "name": "SK_Husk",
+  "description": "Corrupted Husk: gaunt grey-green body, exposed ribs, tattered loincloth, long clawed hands, blood-red corruption spikes on the back.",
+  "seed": 7,
+  "jitter": 0.006,
+  "palette": {
+    "skin": "#5f6b55", "dark": "#1e1a17", "rot": "#7a1d1d", "bone": "#c9c0a8", "cloth": "#3e352a", "eye": "#e0d060", "hair": "#26221c"
+  },
+  "parts": [
+    {"bone": "pelvis", "a": [0, 0.86, -0.03], "b": [0, 1.0, -0.03], "size": [0.26, 0.18], "sides": 5, "color": "cloth", "jitter": 0.012},
+    {"bone": "pelvis", "points": [[0, 0.93, 0.08], [0, 0.74, 0.1], [0, 0.62, 0.09]], "sizes": [[0.17, 0.02], [0.12, 0.02]], "sides": 4, "hint": [0, 0, 1], "color": "cloth", "jitter": 0.015},
+    {"bone": "pelvis", "points": [[0, 0.93, -0.12], [0, 0.76, -0.14], [0, 0.66, -0.13]], "sizes": [[0.17, 0.02], [0.1, 0.02]], "sides": 4, "hint": [0, 0, 1], "color": "cloth", "jitter": 0.015},
+
+    {"bone": "spine_01", "a": [0, 0.98, -0.02], "b": [0, 1.18, -0.02], "size0": [0.21, 0.15], "size1": [0.25, 0.17], "sides": 6, "color": "skin", "jitter": 0.01},
+    {"bone": "spine_02", "a": [0, 1.16, -0.01], "b": [0, 1.34, 0], "size0": [0.27, 0.19], "size1": [0.31, 0.2], "sides": 6, "color": "skin", "jitter": 0.012},
+    {"bone": "spine_02", "a": [0.11, 1.2, 0.095], "b": [-0.11, 1.2, 0.095], "size": 0.018, "sides": 4, "color": "bone"},
+    {"bone": "spine_02", "a": [0.12, 1.245, 0.1], "b": [-0.12, 1.245, 0.1], "size": 0.018, "sides": 4, "color": "bone"},
+    {"bone": "spine_02", "a": [0.12, 1.29, 0.1], "b": [-0.12, 1.29, 0.1], "size": 0.018, "sides": 4, "color": "bone"},
+    {"bone": "spine_03", "a": [0, 1.32, 0], "b": [0, 1.48, -0.02], "size0": [0.31, 0.2], "size1": [0.24, 0.15], "sides": 6, "color": "skin", "jitter": 0.012},
+    {"bone": "spine_03", "a": [0.06, 1.4, -0.08], "b": [0.12, 1.56, -0.26], "size0": 0.06, "size1": 0.005, "sides": 4, "color": "rot", "mirror": true},
+    {"bone": "spine_02", "a": [0, 1.24, -0.09], "b": [0.02, 1.32, -0.32], "size0": 0.07, "size1": 0.005, "sides": 4, "color": "rot"},
+    {"bone": "spine_03", "a": [0, 1.44, -0.07], "b": [-0.03, 1.64, -0.22], "size0": 0.06, "size1": 0.005, "sides": 4, "color": "rot"},
+    {"bone": "spine_01", "a": [0.05, 1.08, -0.08], "b": [0.09, 1.13, -0.22], "size0": 0.045, "size1": 0.004, "sides": 4, "color": "rot"},
+
+    {"bone": "neck_01", "a": "neck_01", "b": "Head", "size": 0.08, "sides": 5, "color": "skin"},
+    {"bone": "Head", "a": ["Head", [0, 0.0, 0.02]], "b": ["Head", [0, 0.19, 0.0]], "size0": [0.14, 0.16], "size1": [0.16, 0.17], "sides": 5, "color": "skin", "jitter": 0.012},
+    {"bone": "Head", "a": ["Head", [0, 0.05, 0.05]], "b": ["Head", [0, -0.02, 0.09]], "size": [0.1, 0.05], "sides": 4, "color": "dark"},
+    {"shape": "ball", "bone": "Head", "center": ["Head", [0.04, 0.11, 0.085]], "radius": 0.022, "rings": 2, "sides": 4, "color": "eye", "jitter": 0, "mirror": true},
+    {"bone": "Head", "points": [["Head", [0.05, 0.17, -0.06]], ["Head", [0.08, 0.05, -0.11]], ["Head", [0.07, -0.08, -0.1]]], "sizes": [[0.025, 0.025], [0.008, 0.008]], "sides": 4, "color": "hair", "mirror": true},
+
+    {"bone": "upperarm_l", "a": "upperarm_l", "b": "lowerarm_l", "size0": 0.075, "size1": 0.06, "sides": 5, "color": "skin", "mirror": true},
+    {"bone": "lowerarm_l", "a": "lowerarm_l", "b": "hand_l", "size0": 0.06, "size1": 0.05, "sides": 5, "color": "skin", "mirror": true},
+    {"bone": "lowerarm_l", "a": ["lowerarm_l", [0.05, 0, 0]], "b": ["lowerarm_l", [0.16, 0, 0]], "size": 0.07, "sides": 5, "color": "cloth", "jitter": 0.01, "mirror": true},
+    {"bone": "hand_l", "a": "hand_l", "b": ["hand_l", [0.1, 0, 0]], "size": [0.04, 0.08], "sides": 4, "color": "skin", "mirror": true},
+    {"bone": "hand_l", "a": ["hand_l", [0.1, 0, 0.03]], "b": ["hand_l", [0.2, -0.03, 0.035]], "size0": 0.018, "size1": 0.004, "sides": 4, "color": "bone", "jitter": 0, "mirror": true},
+    {"bone": "hand_l", "a": ["hand_l", [0.1, 0, 0.0]], "b": ["hand_l", [0.21, -0.03, 0.0]], "size0": 0.018, "size1": 0.004, "sides": 4, "color": "bone", "jitter": 0, "mirror": true},
+    {"bone": "hand_l", "a": ["hand_l", [0.1, 0, -0.03]], "b": ["hand_l", [0.19, -0.03, -0.035]], "size0": 0.018, "size1": 0.004, "sides": 4, "color": "bone", "jitter": 0, "mirror": true},
+
+    {"bone": "thigh_l", "a": "thigh_l", "b": "calf_l", "size0": 0.1, "size1": 0.08, "sides": 5, "color": "skin", "mirror": true},
+    {"bone": "calf_l", "a": "calf_l", "b": "foot_l", "size0": 0.075, "size1": 0.055, "sides": 5, "color": "skin", "mirror": true},
+    {"bone": "foot_l", "points": [["foot_l", [0, -0.06, -0.04]], ["ball_leaf_l", [0, 0.02, 0.0]]], "sizes": [[0.08, 0.07], [0.07, 0.04]], "sides": 4, "color": "skin", "mirror": true}
+  ]
+}

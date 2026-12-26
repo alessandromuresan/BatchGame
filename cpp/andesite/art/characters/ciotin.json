@@ -1,0 +1,49 @@
+{
+  "name": "SK_Ciotin",
+  "description": "Ciotin, the merchant of Sarmisegetusa: huge, bald, round-headed Dacian with a pot belly and thick arms, linen shirt, sheepskin vest, red sash, smoking an absurdly huge cone of rolled leaf (its far end held up by his helper).",
+  "seed": 41,
+  "palette": {
+    "skin": "#c08458", "skin_dark": "#9a6440", "shirt": "#ddd2ba", "stitch": "#9a2a22", "vest": "#4a3424", "fleece": "#e8dfcc",
+    "sash": "#8e2a1e", "trousers": "#cfc4aa", "leather": "#5a3a22", "brow": "#3a2a1c", "dark": "#1a1410",
+    "paper": "#efe6d0", "paper_dark": "#cbbd9c", "ember": "#ff7a20", "ash": "#8a8580"
+  },
+  "parts": [
+    {"bone": "pelvis", "a": [0, 0.84, -0.03], "b": [0, 1.0, -0.03], "size0": [0.42, 0.32], "size1": [0.46, 0.38], "sides": 8, "color": "trousers"},
+    {"bone": "pelvis", "a": [0, 0.93, -0.01], "b": [0, 1.03, -0.01], "size": [0.5, 0.44], "sides": 8, "color": "sash"},
+
+    {"bone": "spine_01", "points": [[0, 1.0, 0.0], [0, 1.1, 0.06], [0, 1.2, 0.04]], "sizes": [[0.5, 0.46], [0.56, 0.54], [0.54, 0.46]], "sides": 10, "color": "shirt"},
+    {"bone": "spine_02", "a": [0, 1.18, 0.0], "b": [0, 1.34, -0.01], "size0": [0.54, 0.44], "size1": [0.6, 0.38], "sides": 10, "color": "shirt"},
+    {"bone": "spine_03", "a": [0, 1.32, -0.01], "b": [0, 1.5, -0.02], "size0": [0.6, 0.38], "size1": [0.44, 0.28], "sides": 10, "color": "shirt"},
+    {"bone": "spine_02", "a": [0, 1.47, 0.14], "b": [0, 1.2, 0.27], "size": [0.03, 0.012], "sides": 4, "hint": [0, 0, 1], "color": "stitch"},
+    {"bone": "spine_02", "a": [0.2, 1.2, 0.06], "b": [0.24, 1.46, 0.02], "size0": [0.14, 0.34], "size1": [0.16, 0.3], "sides": 4, "color": "vest", "mirror": true},
+    {"bone": "spine_02", "a": [0, 1.2, -0.17], "b": [0, 1.46, -0.15], "size": [0.5, 0.08], "sides": 4, "color": "vest"},
+    {"bone": "spine_02", "a": [0.15, 1.2, 0.2], "b": [0.17, 1.46, 0.14], "size": [0.035, 0.03], "sides": 4, "color": "fleece", "jitter": 0.008, "mirror": true},
+    {"bone": "spine_03", "a": [0, 1.45, -0.02], "b": [0, 1.52, -0.02], "size": [0.48, 0.32], "sides": 8, "color": "fleece", "jitter": 0.012},
+
+    {"bone": "neck_01", "a": "neck_01", "b": ["Head", [0, 0.02, 0]], "size": [0.2, 0.18], "sides": 6, "color": "skin"},
+    {"shape": "ball", "bone": "Head", "center": ["Head", [0, 0.13, 0.0]], "radius": [0.175, 0.18, 0.17], "rings": 5, "sides": 10, "color": "skin"},
+    {"shape": "ball", "bone": "Head", "center": ["Head", [0, 0.035, 0.04]], "radius": [0.145, 0.095, 0.12], "rings": 3, "sides": 8, "color": "skin"},
+    {"shape": "ball", "bone": "Head", "center": ["Head", [0.17, 0.11, 0.0]], "radius": [0.025, 0.04, 0.03], "rings": 2, "sides": 5, "color": "skin_dark", "mirror": true},
+    {"bone": "Head", "a": ["Head", [0.11, 0.17, 0.145]], "b": ["Head", [0.02, 0.175, 0.16]], "size": [0.03, 0.022], "sides": 4, "color": "brow", "mirror": true},
+    {"shape": "ball", "bone": "Head", "center": ["Head", [0.06, 0.14, 0.155]], "radius": [0.022, 0.012, 0.01], "rings": 2, "sides": 4, "color": "dark", "mirror": true},
+    {"shape": "ball", "bone": "Head", "center": ["Head", [0, 0.1, 0.18]], "radius": [0.04, 0.045, 0.04], "rings": 2, "sides": 6, "color": "skin_dark"},
+    {"bone": "Head", "a": ["Head", [0.08, 0.055, 0.155]], "b": ["Head", [-0.08, 0.055, 0.155]], "size": [0.03, 0.02], "sides": 4, "color": "brow"},
+
+    {"bone": "Head", "points": [["Head", [0, 0.035, 0.15]], ["Head", [0, 0.03, 0.22]], ["Head", [0, 0.0, 0.42]], ["Head", [0, -0.04, 0.68]], ["Head", [0, -0.08, 0.92]]], "sizes": [[0.03, 0.03], [0.05, 0.05], [0.1, 0.1], [0.16, 0.16], [0.22, 0.22]], "sides": 8, "color": "paper", "caps": [true, false]},
+    {"bone": "Head", "points": [["Head", [0, 0.025, 0.28]], ["Head", [0.0, -0.02, 0.55]], ["Head", [0, -0.065, 0.83]]], "sizes": [[0.073, 0.073], [0.127, 0.127], [0.185, 0.185]], "sides": 8, "color": "paper_dark", "rot": 22, "caps": [false, false]},
+    {"bone": "Head", "a": ["Head", [0, -0.078, 0.9]], "b": ["Head", [0, -0.082, 0.96]], "size": [0.215, 0.215], "sides": 8, "color": "ash", "jitter": 0.01},
+    {"bone": "Head", "a": ["Head", [0, -0.082, 0.955]], "b": ["Head", [0, -0.084, 0.975]], "size": [0.17, 0.17], "sides": 8, "color": "ember", "jitter": 0.012},
+
+    {"bone": "upperarm_l", "a": ["upperarm_l", [-0.02, 0, 0]], "b": "lowerarm_l", "size0": 0.2, "size1": 0.17, "sides": 7, "color": "shirt", "mirror": true},
+    {"bone": "lowerarm_l", "a": "lowerarm_l", "b": ["lowerarm_l", [0.1, 0, 0]], "size0": 0.18, "size1": 0.19, "sides": 7, "color": "shirt", "mirror": true},
+    {"bone": "lowerarm_l", "a": ["lowerarm_l", [0.09, 0, 0]], "b": ["lowerarm_l", [0.105, 0, 0]], "size": 0.195, "sides": 7, "color": "stitch", "mirror": true},
+    {"bone": "lowerarm_l", "a": ["lowerarm_l", [0.1, 0, 0]], "b": "hand_l", "size0": 0.15, "size1": 0.11, "sides": 7, "color": "skin", "mirror": true},
+    {"bone": "hand_l", "a": "hand_l", "b": ["hand_l", [0.14, -0.01, 0]], "size0": [0.07, 0.12], "size1": [0.06, 0.11], "sides": 4, "color": "skin", "mirror": true},
+    {"bone": "hand_l", "a": ["hand_l", [0.03, -0.01, 0.06]], "b": ["hand_l", [0.1, -0.02, 0.09]], "size": 0.04, "sides": 4, "color": "skin", "mirror": true},
+
+    {"bone": "thigh_l", "a": "thigh_l", "b": "calf_l", "size0": 0.27, "size1": 0.2, "sides": 7, "color": "trousers", "mirror": true},
+    {"bone": "calf_l", "a": "calf_l", "b": ["foot_l", [0, 0.04, 0]], "size0": 0.19, "size1": 0.14, "sides": 6, "color": "trousers", "mirror": true},
+    {"bone": "calf_l", "a": ["foot_l", [0, 0.16, 0]], "b": ["calf_l", [0, -0.12, 0]], "size": 0.155, "sides": 6, "color": "leather", "jitter": 0.006, "mirror": true},
+    {"bone": "foot_l", "points": [["foot_l", [0, -0.05, -0.06]], ["ball_l", [0, 0.03, 0]], ["ball_leaf_l", [0, 0.025, 0.01]]], "sizes": [[0.13, 0.12], [0.13, 0.09], [0.1, 0.05]], "sides": 4, "color": "leather", "mirror": true}
+  ]
+}

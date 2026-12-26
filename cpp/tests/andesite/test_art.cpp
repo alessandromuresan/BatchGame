@@ -1,5 +1,10 @@
 // Character art: the glb loader, skeletons, clips and the mesh conversion. Presentation code,
 // tested headlessly with a renderer that only records uploads.
+#include <cstring>
+#include <fstream>
+#include <iterator>
+
+#include "model_format.hpp"
 #include <doctest/doctest.h>
 
 #include <cmath>
@@ -146,4 +151,72 @@ TEST_CASE("art: the animator follows the original's rules") {
     a.update(hero, art().clips(), 10.0f, 0, true, Action::Death, 2);
     a.pose(art().skeleton(), joints);
     CHECK(joints.size() == 65);
+}
+
+TEST_CASE("the PlayStation's characters are complete, small, and move like the PC's") {
+    std::ifstream in(std::string(ANDESITE_PSX_MODELS_DIR) + "/characters.bin", std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(bytes.size() > sizeof(psx::model::Header));
+    std::vector<uint32_t> aligned((bytes.size() + 3) / 4);
+    std::memcpy(aligned.data(), bytes.data(), bytes.size());
+    const psx::model::File file(aligned.data());
+    REQUIRE(file.valid());
+    REQUIRE(file.header().bytes == bytes.size());
+
+    GameData data;
+    REQUIRE(GameData::load(ANDESITE_DATA_DIR, &data) == bg::Error::None);
+    const CharacterArt art(ANDESITE_ASSETS_DIR);
+    REQUIRE(art.available());
+
+    for (const CharacterStats& c : data.characters()) {
+        CAPTURE(c.id);
+        const int index = file.findModel(c.mesh.substr(c.mesh.find_last_of('/') + 1).c_str());
+        REQUIRE(index >= 0);
+        const psx::model::Entry& m = *file.model(index);
+        CHECK(m.extra <= 200); // faces
+        const psx::model::Group* g = file.groups(m);
+        int faces = 0;
+        for (int i = 0; i < m.count; i++, g = psx::model::File::next(*g)) {
+            REQUIRE(g->bone < file.header().bones);
+            REQUIRE(g->vertexTriples * 3 <= 126); // the scratch space on the PlayStation
+            for (int f = 0; f < g->faces; f++)
+                for (uint8_t corner : psx::model::File::faces(*g)[f].corner) REQUIRE(corner < g->vertexTriples * 3);
+            faces += g->faces;
+        }
+        CHECK(faces == m.extra);
+        for (const auto& [action, clip] : c.animations) {
+            CAPTURE(clip);
+            CHECK(file.findClip(clip.c_str()) >= 0);
+        }
+    }
+
+    // Every key against the PC's own sampling. The file does not name its bones, so each must
+    // match one of the skeleton's, the same one in every key of every clip.
+    std::vector<std::vector<float>> worst(file.header().bones, std::vector<float>(art.skeleton().size(), 0.0f));
+    for (int i = 0; i < file.header().clips; i++) {
+        const psx::model::Entry& e = *file.clip(i);
+        const bg::anim::Clip* clip = art.clips().find(e.name);
+        REQUIRE(clip != nullptr);
+        CAPTURE(clip->name);
+        CHECK(std::abs(static_cast<float>(e.extra) / 4096 * 60 * clip->duration - static_cast<float>(e.count - 1)) < 0.05f);
+        for (int k = 0; k < e.count; k++) {
+            bg::anim::Pose pose = bg::anim::restPose(art.skeleton());
+            clip->sample(clip->duration * static_cast<float>(k) / static_cast<float>(e.count - 1), false, pose);
+            std::vector<bg::gfx::Mat4> joints;
+            bg::anim::jointMatrices(art.skeleton(), pose, joints);
+            auto error = [&](const psx::model::BoneKey& b, size_t joint) {
+                bg::anim::Transform t;
+                t.translation = {static_cast<float>(b.x) / 400, static_cast<float>(b.y) / 400, static_cast<float>(b.z) / 400};
+                t.rotation = {static_cast<float>(b.rotation[0]) / 4096, static_cast<float>(b.rotation[1]) / 4096, static_cast<float>(b.rotation[2]) / 4096,
+                              static_cast<float>(b.rotation[3]) / 4096};
+                const bg::gfx::Mat4 mine = t.matrix();
+                float most = 0;
+                for (size_t n = 0; n < 16; n++) most = std::max(most, std::abs(mine.m[n] - joints[joint].m[n]));
+                return most;
+            };
+            for (size_t b = 0; b < worst.size(); b++)
+                for (size_t j = 0; j < joints.size(); j++) worst[b][j] = std::max(worst[b][j], error(file.key(e, k)[b], j));
+        }
+    }
+    for (const std::vector<float>& perJoint : worst) CHECK(*std::min_element(perJoint.begin(), perJoint.end()) < 0.005f);
 }

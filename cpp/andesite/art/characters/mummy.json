@@ -1,0 +1,9 @@
+{
+  "name": "SK_Mummy",
+  "description": "Tomb Mummy: slow husk wrapped in yellowed linen with sickly green eyes.",
+  "extends": "husk",
+  "seed": 53,
+  "size_scale": 1.05,
+  "remove_colors": ["rot"],
+  "palette": { "skin": "#a89a78", "bone": "#c8bc98", "cloth": "#7a6c4c", "eye": "#80ff60", "hair": "#6a5e44" }
+}

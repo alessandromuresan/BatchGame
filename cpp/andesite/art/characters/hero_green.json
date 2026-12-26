@@ -1,0 +1,6 @@
+{
+  "name": "SK_Hero_Green",
+  "description": "Jahmolxes, second-player look (ADR 0027): dark green vest, crimson sash.",
+  "extends": "hero",
+  "palette": { "vest": "#2f4a2a", "sash": "#9a2a22", "kilt": "#2e2a22" }
+}

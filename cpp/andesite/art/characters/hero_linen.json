@@ -1,0 +1,6 @@
+{
+  "name": "SK_Hero_Linen",
+  "description": "Jahmolxes, second-player look (ADR 0027): undyed linen vest, purple sash.",
+  "extends": "hero",
+  "palette": { "vest": "#b8ad94", "sash": "#5a2a6e", "kilt": "#4a3a2a" }
+}

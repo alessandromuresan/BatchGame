@@ -1,0 +1,7 @@
+{
+  "name": "SK_Acolyte",
+  "description": "Acolyte of Ahriman: priest in black and blood-red robes with an ember headdress, casting chaos fire.",
+  "extends": "oracle",
+  "seed": 41,
+  "palette": { "skin": "#8a7060", "robe": "#3a0e0e", "robe_dark": "#160606", "weed": "#5a1a10", "gold": "#c0501a", "veil": "#1a1010", "eye": "#ff6020", "pearl": "#ff9040" }
+}

@@ -129,8 +129,8 @@ Tested with MinGW-w64 GCC 12.2 (everything) and MSVC 19.52 (engine, game and tes
 
 ### PlayStation 1 (`cpp/platform_psx/`)
 
-A test disc that runs the real Andesite simulation on a PlayStation 1, drawn as boxes, and shows how
-long a tick takes and how much memory is used. It needs [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK)
+A test disc that runs the real Andesite simulation on a PlayStation 1, with low-poly animated
+characters in a world of boxes, and shows how long a tick takes and how much memory is used. It needs [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK)
 0.24 (its release includes the compiler), and makes `andesite.bin` and `andesite.cue`:
 
 ```sh
@@ -145,6 +145,15 @@ three seconds in every region, and logs the timings to the debug console.
 - `std/` is the part of the C++ standard library the simulation needs (the SDK has no containers).
 - `src/gte.hpp` drives the geometry coprocessor directly. The SDK's own library for it (`psxgte`) is
   not linked, because parts of it come from Sony's.
+- **Characters.** `tools/psx_models.py` builds coarser variants (90 to 200 faces) of the same recipes the
+  PC's models came from (`andesite/art/characters`), and samples the animation clips they use, into
+  `models/characters.bin`. The PC keeps drawing its own `assets/characters/*.glb`. Run it (plain Python,
+  no packages) after changing a recipe, a clip name or a mesh in `characters.json`; a test compares the
+  result with the data and with the PC's animation code. `"low": {...}` on a recipe's part says how to
+  treat it: `"keep": true`, `"drop": true`, or a field to replace.
+- `src/characters.cpp` picks the clips by the PC's rules, blends between keys, and draws with the
+  geometry coprocessor: one matrix and one light direction per bone, flat-shaded quads and triangles.
+- The disc runs at 60 frames a second, or at a steady 30 (two ticks each) when a frame needs longer.
 - The tuning JSON is embedded in the executable; `GameData::parse` reads it without a file system.
 
 ## Andesite Sun port (`cpp/andesite/`)

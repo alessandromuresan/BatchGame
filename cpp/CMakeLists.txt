@@ -97,7 +97,8 @@ if(BATCHGAME_BUILD_TESTS)
     tests/andesite/test_combat.cpp tests/andesite/test_items.cpp tests/andesite/test_ui.cpp tests/andesite/test_audio.cpp
     tests/andesite/test_art.cpp)
   target_link_libraries(bg_tests PRIVATE bg_shooter bg_andesite doctest::doctest)
-  target_compile_definitions(bg_tests PRIVATE ANDESITE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/andesite/data" ANDESITE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/andesite/assets")
+  target_compile_definitions(bg_tests PRIVATE ANDESITE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/andesite/data" ANDESITE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/andesite/assets" ANDESITE_PSX_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/platform_psx/models")
+  target_include_directories(bg_tests PRIVATE platform_psx/src) # the format of the PlayStation's models
   if(MINGW)
     target_link_options(bg_tests PRIVATE -static)
   endif()

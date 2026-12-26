@@ -1,0 +1,8 @@
+{
+  "name": "SK_Ghoul",
+  "description": "Drowned Ghoul: thin, hunched sea-pale husk with blue-green rot and glowing cyan eyes. Fast, hunts in packs.",
+  "extends": "husk",
+  "seed": 11,
+  "size_scale": 0.9,
+  "palette": { "skin": "#7d8f92", "rot": "#25505a", "cloth": "#2c3a3a", "eye": "#60e0e0", "hair": "#1c2a2a" }
+}

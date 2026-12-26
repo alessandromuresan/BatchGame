@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "gte.hpp"
+#include "model_format.hpp"
 
 #include <psxgpu.h>
 
@@ -32,6 +33,9 @@ public:
     void ground(int x0, int y0, int x1, int y1, Rgb color);
     /// A box standing at `bottom`: half sizes along its own axes, `dirX/dirY` = its x axis (4096 = 1).
     void box(int x, int y, int bottom, int halfX, int halfY, int height, Rgb color, int dirX = 4096, int dirY = 0);
+    /// One bone's part of a character, with the camera and the light set for it. `points` and
+    /// `depths` are scratch space for its vertices.
+    void group(const model::Group& group, gte::ScreenPoint* points, uint16_t* depths);
     void text(int x, int y, const char* s);
     void bar(int x, int y, int width, int height, Rgb color);
 
@@ -40,7 +44,7 @@ public:
 
 private:
     static constexpr int Depths = 1024; // depth / 4; 0 = the overlay, the last = the ground
-    static constexpr size_t PrimitiveBytes = 40 * 1024;
+    static constexpr size_t PrimitiveBytes = 56 * 1024;
     struct Buffer {
         DISPENV display;
         DRAWENV draw;

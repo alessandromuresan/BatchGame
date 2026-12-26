@@ -1,0 +1,11 @@
+{
+  "name": "SK_Slinger",
+  "description": "Corrupted Slinger: lean dusty husk in a hooded wrap, hurling stones from range.",
+  "extends": "husk",
+  "seed": 31,
+  "remove_colors": ["rot"],
+  "palette": { "skin": "#7a6a52", "cloth": "#5a4a32", "eye": "#f0c050", "hair": "#2c241a" },
+  "parts": [
+    { "shape": "ball", "bone": "Head", "center": ["Head", [0, 0.12, -0.02]], "radius": 0.125, "rings": 3, "sides": 6, "color": "cloth" }
+  ]
+}

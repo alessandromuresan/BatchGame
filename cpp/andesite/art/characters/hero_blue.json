@@ -1,0 +1,6 @@
+{
+  "name": "SK_Hero_Blue",
+  "description": "Jahmolxes, second-player look (ADR 0027): indigo vest, ochre sash.",
+  "extends": "hero",
+  "palette": { "vest": "#23324e", "sash": "#c49a3a", "kilt": "#2b2b30" }
+}

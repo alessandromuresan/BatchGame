@@ -16,3 +16,8 @@ file data_progression, "progression.json"
 file data_npcs, "npcs.json"
 file data_demo, "demo.json"
 file data_sounds, "sounds.json"
+
+# The low-poly characters and their animations (tools/psx_models.py).
+.section .rodata.models, "a"
+.balign 4
+file data_models, "characters.bin"

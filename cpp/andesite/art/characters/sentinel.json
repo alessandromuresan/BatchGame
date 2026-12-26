@@ -1,0 +1,13 @@
+{
+  "name": "SK_Sentinel",
+  "description": "Rusted Sentinel: Atlantean bronze automaton with verdigris joints, a crested helm and a falx.",
+  "extends": "husk",
+  "seed": 61,
+  "size_scale": 1.1,
+  "borrow": [{ "from": "hero", "bone": "hand_r" }],
+  "palette": { "skin": "#7a5634", "rot": "#3f8a78", "bone": "#9a7a4a", "cloth": "#3a2a1c", "eye": "#60ffd0", "hair": "#4a3a24", "metal": "#8a6a3a" },
+  "parts": [
+    { "shape": "ball", "bone": "Head", "center": ["Head", [0, 0.11, 0.0]], "radius": 0.12, "rings": 3, "sides": 6, "color": "metal" },
+    { "bone": "Head", "a": ["Head", [0, 0.23, 0.12]], "b": ["Head", [0, 0.26, -0.16]], "size": [0.02, 0.07], "sides": 4, "hint": [0, 1, 0], "color": "rot" }
+  ]
+}

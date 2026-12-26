@@ -1,0 +1,63 @@
+{
+  "name": "SK_Hero",
+  "description": "Jahmolxes: antlered bronze helmet, long green beard, fur-trimmed leather vest, blue sash with brooch, short kilt, bracers, wrapped shins, falx in the right hand.",
+  "seed": 14,
+  "palette": {
+    "skin": "#b07a5a", "beard": "#3f5a2e", "hair": "#3b3522", "bronze": "#a8743a", "bronze_dark": "#7a5226",
+    "stud": "#d4a860", "antler": "#d9c9a3", "vest": "#6e2e1c", "leather": "#5a3a22", "fur": "#e6dcc4",
+    "sash": "#2f6f86", "kilt": "#3a3226", "belt": "#4a3018", "silver": "#c8c8c8", "trousers": "#4a4234",
+    "wraps": "#6b5f4c", "boots": "#3b2a1c", "blade": "#c9ccd1", "grip": "#3d2616", "dark": "#1a1712"
+  },
+  "parts": [
+    {"bone": "pelvis", "a": [0, 0.86, -0.03], "b": [0, 1.0, -0.03], "size0": [0.34, 0.24], "size1": [0.32, 0.22], "sides": 8, "color": "kilt"},
+    {"bone": "pelvis", "a": [0, 0.95, -0.03], "b": [0, 0.72, -0.02], "size0": [0.36, 0.27], "size1": [0.46, 0.35], "sides": 8, "caps": [true, false], "color": "kilt", "jitter": 0.008},
+    {"bone": "pelvis", "a": [0, 0.93, -0.03], "b": [0, 1.0, -0.03], "size": [0.37, 0.28], "sides": 8, "color": "belt"},
+    {"shape": "ball", "bone": "pelvis", "center": [0, 0.965, 0.115], "radius": [0.05, 0.035, 0.02], "rings": 2, "sides": 4, "color": "silver"},
+
+    {"bone": "spine_01", "a": [0, 0.99, -0.02], "b": [0, 1.18, -0.01], "size0": [0.32, 0.22], "size1": [0.36, 0.24], "sides": 8, "color": "vest"},
+    {"bone": "spine_02", "a": [0, 1.17, -0.01], "b": [0, 1.33, 0.0], "size0": [0.36, 0.24], "size1": [0.42, 0.26], "sides": 8, "color": "vest"},
+    {"bone": "spine_03", "a": [0, 1.32, 0.0], "b": [0, 1.5, -0.01], "size0": [0.42, 0.26], "size1": [0.32, 0.2], "sides": 8, "color": "vest"},
+    {"shape": "ball", "bone": "clavicle_l", "center": ["upperarm_l", [-0.03, 0.05, 0]], "radius": [0.11, 0.07, 0.12], "rings": 3, "sides": 6, "color": "fur", "jitter": 0.018, "mirror": true},
+    {"bone": "spine_03", "a": [0, 1.49, -0.01], "b": [0, 1.43, -0.01], "size0": [0.26, 0.2], "size1": [0.34, 0.25], "sides": 8, "color": "fur", "jitter": 0.012},
+    {"bone": "spine_02", "points": [[0.17, 1.46, 0.11], [0.06, 1.32, 0.15], [-0.07, 1.18, 0.15], [-0.19, 1.02, 0.12]], "size": [0.12, 0.025], "sides": 4, "hint": [0, 0, 1], "color": "sash"},
+    {"bone": "pelvis", "points": [[-0.19, 1.02, 0.12], [-0.21, 0.86, 0.15], [-0.2, 0.74, 0.15]], "size": [0.1, 0.02], "sides": 4, "hint": [0, 0, 1], "color": "sash"},
+    {"shape": "ball", "bone": "spine_03", "center": [0.15, 1.42, 0.14], "radius": [0.045, 0.045, 0.02], "rings": 2, "sides": 8, "color": "bronze"},
+
+    {"bone": "neck_01", "a": "neck_01", "b": "Head", "size": 0.12, "sides": 6, "color": "skin"},
+    {"bone": "Head", "a": ["Head", [0, 0.0, 0.01]], "b": ["Head", [0, 0.21, 0.0]], "size0": [0.17, 0.19], "size1": [0.18, 0.2], "sides": 6, "color": "skin"},
+    {"bone": "Head", "a": ["Head", [0, 0.115, 0.09]], "b": ["Head", [0, 0.07, 0.125]], "size0": [0.035, 0.03], "size1": [0.04, 0.035], "sides": 4, "color": "skin"},
+    {"bone": "Head", "a": ["Head", [0.08, 0.14, 0.095]], "b": ["Head", [-0.08, 0.14, 0.095]], "size": [0.025, 0.025], "sides": 4, "color": "hair"},
+    {"shape": "ball", "bone": "Head", "center": ["Head", [0.042, 0.115, 0.093]], "radius": [0.02, 0.012, 0.008], "rings": 2, "sides": 4, "color": "dark", "mirror": true},
+    {"bone": "Head", "a": ["Head", [0, 0.17, -0.06]], "b": ["Head", [0, 0.0, -0.105]], "size": [0.17, 0.06], "sides": 4, "color": "hair"},
+
+    {"bone": "Head", "points": [["Head", [0, 0.16, 0]], ["Head", [0, 0.24, -0.005]], ["Head", [0, 0.29, -0.01]]], "sizes": [[0.215, 0.235], [0.19, 0.21], [0.06, 0.07]], "sides": 8, "color": "bronze"},
+    {"bone": "Head", "a": ["Head", [0, 0.145, 0]], "b": ["Head", [0, 0.18, 0]], "size": [0.228, 0.248], "sides": 8, "color": "bronze_dark"},
+    {"shape": "ball", "bone": "Head", "center": ["Head", [0, 0.225, 0.105]], "radius": 0.016, "rings": 2, "sides": 4, "color": "stud"},
+    {"shape": "ball", "bone": "Head", "center": ["Head", [0.075, 0.225, 0.08]], "radius": 0.016, "rings": 2, "sides": 4, "color": "stud", "mirror": true},
+    {"shape": "ball", "bone": "Head", "center": ["Head", [0.04, 0.26, 0.07]], "radius": 0.014, "rings": 2, "sides": 4, "color": "stud", "mirror": true},
+
+    {"bone": "Head", "points": [["Head", [0.09, 0.22, 0]], ["Head", [0.2, 0.27, -0.01]], ["Head", [0.3, 0.36, -0.03]], ["Head", [0.34, 0.48, -0.02]], ["Head", [0.33, 0.58, 0.01]]], "sizes": [[0.045, 0.045], [0.02, 0.02]], "sides": 5, "low": {"keep": true}, "color": "antler", "mirror": true},
+    {"bone": "Head", "a": ["Head", [0.2, 0.27, -0.01]], "b": ["Head", [0.23, 0.37, 0.08]], "size0": 0.028, "size1": 0.01, "sides": 4, "color": "antler", "mirror": true},
+    {"bone": "Head", "a": ["Head", [0.29, 0.35, -0.03]], "b": ["Head", [0.41, 0.41, 0.03]], "size0": 0.026, "size1": 0.01, "sides": 4, "low": {"keep": true}, "color": "antler", "mirror": true},
+    {"bone": "Head", "a": ["Head", [0.335, 0.46, -0.02]], "b": ["Head", [0.27, 0.56, -0.06]], "size0": 0.022, "size1": 0.01, "sides": 4, "color": "antler", "mirror": true},
+    {"bone": "Head", "a": ["Head", [0.14, 0.245, 0.0]], "b": ["Head", [0.17, 0.27, 0.13]], "size0": 0.025, "size1": 0.01, "sides": 4, "color": "antler", "mirror": true},
+
+    {"bone": "Head", "points": [["Head", [0, 0.07, 0.08]], ["Head", [0, 0.0, 0.12]], ["Head", [0, -0.12, 0.15]], ["Head", [0, -0.25, 0.165]], ["Head", [0, -0.34, 0.16]]], "sizes": [[0.17, 0.08], [0.17, 0.09], [0.15, 0.07], [0.1, 0.05], [0.03, 0.02]], "sides": 6, "color": "beard", "jitter": 0.008},
+    {"bone": "Head", "points": [["Head", [0.075, 0.06, 0.1]], ["Head", [0, 0.08, 0.125]], ["Head", [-0.075, 0.06, 0.1]]], "size": [0.03, 0.025], "sides": 4, "color": "beard"},
+
+    {"bone": "upperarm_l", "a": "upperarm_l", "b": "lowerarm_l", "size0": 0.11, "size1": 0.09, "sides": 6, "color": "skin", "mirror": true},
+    {"bone": "lowerarm_l", "a": "lowerarm_l", "b": ["lowerarm_l", [0.12, 0, 0]], "size0": 0.09, "size1": 0.085, "sides": 6, "color": "skin", "mirror": true},
+    {"bone": "lowerarm_l", "a": ["lowerarm_l", [0.1, 0, 0]], "b": ["hand_l", [-0.01, 0, 0]], "size0": [0.1, 0.1], "size1": [0.09, 0.09], "sides": 6, "color": "leather", "mirror": true},
+    {"bone": "hand_l", "a": "hand_l", "b": ["hand_l", [0.13, -0.01, 0]], "size0": [0.05, 0.09], "size1": [0.045, 0.08], "sides": 4, "color": "skin", "mirror": true},
+    {"bone": "hand_l", "a": ["hand_l", [0.03, -0.01, 0.04]], "b": ["hand_l", [0.09, -0.02, 0.075]], "size": 0.03, "sides": 4, "color": "skin", "mirror": true},
+
+    {"bone": "thigh_l", "a": "thigh_l", "b": "calf_l", "size0": 0.15, "size1": 0.115, "sides": 6, "color": "trousers", "mirror": true},
+    {"bone": "calf_l", "a": "calf_l", "b": ["foot_l", [0, 0.04, 0]], "size0": 0.115, "size1": 0.085, "sides": 6, "color": "wraps", "jitter": 0.006, "mirror": true},
+    {"bone": "foot_l", "points": [["foot_l", [0, -0.045, -0.05]], ["ball_l", [0, 0.03, 0]], ["ball_leaf_l", [0, 0.025, 0.01]]], "sizes": [[0.1, 0.11], [0.1, 0.08], [0.08, 0.05]], "sides": 4, "color": "boots", "mirror": true},
+
+    {"bone": "hand_r", "a": ["hand_r", [-0.075, 0, -0.1]], "b": ["hand_r", [-0.075, 0, 0.08]], "size": 0.035, "sides": 5, "color": "grip"},
+    {"shape": "ball", "bone": "hand_r", "center": ["hand_r", [-0.075, 0, -0.11]], "radius": 0.03, "rings": 2, "sides": 6, "color": "bronze"},
+    {"bone": "hand_r", "a": ["hand_r", [-0.075, 0, 0.07]], "b": ["hand_r", [-0.075, 0, 0.095]], "size": [0.05, 0.1], "sides": 4, "hint": [0, 1, 0], "color": "bronze"},
+    {"bone": "hand_r", "points": [["hand_r", [-0.075, 0, 0.09]], ["hand_r", [-0.075, 0.025, 0.35]], ["hand_r", [-0.075, 0.02, 0.58]], ["hand_r", [-0.075, -0.04, 0.74]], ["hand_r", [-0.075, -0.12, 0.82]]], "sizes": [[0.012, 0.06], [0.012, 0.075], [0.012, 0.08], [0.012, 0.07], [0.01, 0.02]], "sides": 4, "hint": [0, 1, 0], "color": "blade"}
+  ]
+}
