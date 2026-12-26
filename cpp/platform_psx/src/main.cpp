@@ -1,11 +1,12 @@
 // Andesite Sun on the PlayStation 1: the test disc. The real simulation, called directly, with
-// one region in memory; low-poly characters and scenery. It shows how long a tick takes and how
+// one region in memory; low-poly characters and scenery. L2 shows how long a tick takes and how
 // much memory is used.
 //
 //   d-pad                          walk
 //   Cross                          primary attack (the nearest enemy)
-//   Square, Circle, Triangle, L1   skills
+//   Square, Circle, Triangle       skills
 //   Select                         travel to the next region
+//   L2                             timings and memory, on and off
 #include <psxapi.h>
 #include <psxgpu.h>
 #include <psxpad.h>
@@ -20,6 +21,7 @@
 #include "characters.hpp"
 #include "directions.hpp"
 #include "effects.hpp"
+#include "hud.hpp"
 #include "runtime.hpp"
 #include "scenery.hpp"
 #include "screen.hpp"
@@ -36,6 +38,7 @@ TUNING(data_sounds)
 TUNING(data_models)
 TUNING(data_scenery)
 TUNING(data_textures)
+TUNING(data_font)
 #undef TUNING
 
 namespace {
@@ -91,8 +94,8 @@ public:
         c.moveY = static_cast<int16_t>((up + right) * 512);
         c.travelSeq = hero.motion.travelSeq;
 
-        static constexpr int buttons[] = {PAD_CROSS, PAD_SQUARE, PAD_CIRCLE, PAD_TRIANGLE, PAD_L1};
-        for (int slot = 0; slot < 5 && slot < MaxHeroSlots; slot++) {
+        static constexpr int buttons[] = {PAD_CROSS, PAD_SQUARE, PAD_CIRCLE, PAD_TRIANGLE};
+        for (int slot = 0; slot < MaxHeroSlots; slot++) {
             if (!(pad.held(buttons[slot]) || Tour) || hero.cooldowns[static_cast<size_t>(slot)] > 0) continue;
             seq_++;
             slot_ = static_cast<uint8_t>(slot);
@@ -101,6 +104,7 @@ public:
         c.abilitySeq = seq_;
         c.ability = slot_;
         aim(sim, hero, &c, Tour ? 30000 : 1100);
+        target_ = c.targetEntity;
         if (Tour) {
             const Point at = Motion<S>::toPoint(hero.motion.position);
             c.moveX = static_cast<int16_t>(std::clamp(c.targetX - at.x, -1024, 1024));
@@ -108,6 +112,8 @@ public:
         }
         return c;
     }
+    /// The enemy an attack would go to: its id + 1, or 0.
+    uint16_t target() const { return target_; }
 
 private:
     /// At the nearest living enemy within `reach` (what the screen shows), or straight ahead.
@@ -138,6 +144,7 @@ private:
     }
 
     uint8_t seq_ = 0, slot_ = 0;
+    uint16_t target_ = 0;
 };
 
 /// Draws a region around the hero. Everything is relative to the hero: the GTE's coordinates are 16-bit.
@@ -183,6 +190,17 @@ public:
             Rgb color = p.character >= 0 ? characterColors_[static_cast<size_t>(p.character)] : Rgb{};
             if (color.r == 0 && color.g == 0 && color.b == 0) color = abilityColor(p.ability);
             psx::effects::bolt(screen, at.x - center_.x, at.y - center_.y, O::floorToInt(O::mulInt(p.velocity.x, 6)), O::floorToInt(O::mulInt(p.velocity.y, 6)), color, time_ + p.id);
+        }
+
+        // How the wounded are doing. The boss has a bar of his own.
+        for (const Enemy<S>& e : sim.enemies()) {
+            if (e.region != region.index || e.dead || e.boss || !(e.attr.health < e.attr.maxHealth)) continue;
+            const Point at = Motion<S>::toPoint(e.position);
+            if (!visible(at)) continue;
+            const int up = sim.data().characters()[static_cast<size_t>(e.character)].halfHeight() * 2 + 45;
+            psx::gte::ScreenPoint head;
+            psx::gte::project({static_cast<int16_t>(at.x - center_.x), static_cast<int16_t>(at.y - center_.y), static_cast<int16_t>(up), 0}, &head);
+            psx::Hud::overhead(screen, head, O::floorToInt(O::mulInt(e.attr.health, 16)), O::floorToInt(O::mulInt(e.attr.maxHealth, 16)));
         }
 
         // Characters last: drawing them takes the camera over.
@@ -250,6 +268,80 @@ private:
     std::vector<Rgb> abilityColors_, characterColors_;
 };
 
+/// Collects what the display shows.
+class HudState {
+public:
+    HudState(const Simulation& sim) : sim_(sim) {
+        static constexpr char Buttons[] = {psx::font::Cross, psx::font::Square, psx::font::Circle, psx::font::Triangle};
+        static_assert(MaxHeroSlots == psx::Hud::Slots);
+        for (int i = 0; i < MaxHeroSlots; i++) {
+            state_.slots[i].button = Buttons[i];
+            const int ability = sim.slotAbility(i);
+            if (ability < 0) continue;
+            const AbilityStats& a = sim.data().abilities()[static_cast<size_t>(ability)];
+            state_.slots[i].name = a.shortName.c_str();
+            state_.slots[i].color = psx::toRgb(a.iconColor);
+            cost_[i] = static_cast<int>((a.manaCost.num + a.manaCost.den - 1) / a.manaCost.den);
+        }
+        state_.home = sim.data().hub().displayName.c_str();
+    }
+
+    const psx::Hud::State& collect(uint16_t target, int tick) {
+        const HeroState<S>& hero = sim_.heroes()[Hero];
+        psx::Hud::State& s = state_;
+        s.life = O::floorToInt(hero.attr.health);
+        s.maxLife = O::floorToInt(hero.attr.maxHealth);
+        s.mana = O::floorToInt(hero.attr.mana);
+        s.maxMana = O::floorToInt(hero.attr.maxMana);
+        s.level = hero.prog.level;
+        if (hero.prog.xp != xp_) { // 64-bit divisions
+            xp_ = hero.prog.xp;
+            const ProgressionDef& p = sim_.data().progression();
+            const int64_t from = p.xpToReach(s.level), to = p.xpToReach(s.level + 1);
+            s.experience = s.level >= p.maxLevel || to <= from ? 4096 : static_cast<int>(std::clamp<int64_t>((xp_ - from) * 4096 / (to - from), 0, 4096));
+        }
+        for (int i = 0; i < MaxHeroSlots; i++) {
+            const auto n = static_cast<size_t>(i);
+            s.slots[i].learned = i == 0 || hero.ranks[n - 1] > 0;
+            s.slots[i].affordable = cost_[i] <= s.mana;
+            s.slots[i].left = hero.cooldowns[n];
+            s.slots[i].full = hero.cooldownTotal[n];
+        }
+        const Region& region = sim_.world().region(hero.motion.region);
+        if (region.index != region_) {
+            region_ = region.index;
+            arrived_ = tick;
+            s.place = region.displayName.c_str();
+        }
+        s.ticksHere = tick - arrived_;
+        s.dead = !hero.alive();
+        s.respawnSeconds = (hero.respawnTicks + Config::TicksPerSecond - 1) / Config::TicksPerSecond;
+
+        // The boss whenever he is around, or the enemy an attack would go to.
+        const Enemy<S>* shown = nullptr;
+        for (const Enemy<S>& e : sim_.enemies()) {
+            if (e.dead || e.region != region.index) continue;
+            if (e.boss || (shown == nullptr && e.id + 1 == target)) shown = &e;
+            if (e.boss) break;
+        }
+        s.target = nullptr;
+        if (shown != nullptr && !s.dead) {
+            s.target = sim_.data().characters()[static_cast<size_t>(shown->character)].displayName.c_str();
+            s.boss = shown->boss;
+            s.targetLife = std::max(1, O::floorToInt(shown->attr.health));
+            s.targetMaxLife = O::floorToInt(shown->attr.maxHealth);
+        }
+        return s;
+    }
+
+private:
+    const Simulation& sim_;
+    psx::Hud::State state_;
+    int cost_[MaxHeroSlots] = {};
+    int64_t xp_ = -1;
+    int region_ = -1, arrived_ = 0;
+};
+
 /// Average and worst over the last second.
 class Meter {
 public:
@@ -280,7 +372,7 @@ void loading(const char* what) {
     printf("[psx] %s\n", what);
     for (int i = 0; i < 2; i++) {
         screen.beginFrame();
-        screen.text(96, 112, what);
+        screen.text(psx::Screen::Width / 2, 112, what, {240, 210, 150}, psx::Screen::Align::Center);
         screen.endFrame();
     }
 }
@@ -290,11 +382,12 @@ void loading(const char* what) {
 int main() {
     screen.open();
     screen.loadTextures(data_textures_begin);
+    screen.loadFont(data_font_begin);
     psx::Stopwatch::setup();
     pad.open();
     directions.build();
 
-    loading("READING DATA...");
+    loading("Reading data...");
     psx::Stopwatch watch;
     auto text = [](const char* begin, const char* end) { return std::string_view(begin, static_cast<size_t>(end - begin)); };
     const GameData::Texts texts{{text(data_characters_begin, data_characters_end), text(data_abilities_begin, data_abilities_end),
@@ -307,7 +400,7 @@ int main() {
     printf("[psx] data: %d ms, heap %u bytes, peak %u\n", (VSync(-1) - began) * 1000 / 60, static_cast<unsigned>(psx::heapUsed()),
            static_cast<unsigned>(psx::heapPeak()));
 
-    loading("BUILDING WORLD...");
+    loading("Building the world...");
     began = VSync(-1);
     Simulation& sim = *new Simulation(data, WorldSeed, RegionLoading::OnDemand);
     int start = 0;
@@ -327,10 +420,17 @@ int main() {
     View view;
     view.load(data);
     Controls controls;
+    psx::Hud hud;
+    HudState hudState(sim);
+    sim.onTickCompleted = [&hud, &data = data](int at, const GameEvents& events) {
+        for (const LevelGained& e : events.levels.all()) hud.levelUp(e.level, static_cast<uint32_t>(at));
+        for (const BossCredited& e : events.bosses.all()) hud.victory(data.characters()[static_cast<size_t>(e.boss)].displayName.c_str(), static_cast<uint32_t>(at));
+    };
+    bool timings = false;
     Meter ticks, draws;
     int tick = 0, frames = 0, framesPerSecond = 0, tourUntil = 180;
     uint32_t tickTime = 0, drawTime = 0;
-    char lines[4][48] = {};
+    char lines[3][48] = {};
     int shownRegion = -1;
     int halfRate = 0, second = VSync(-1);
     while (true) {
@@ -345,10 +445,11 @@ int main() {
 
         pad.poll();
         if (pad.everUsed()) sim.setGodMode(Hero, false);
+        if (pad.pressed(PAD_L2)) timings = !timings;
         if (pad.pressed(PAD_SELECT) || (Tour && tick >= tourUntil)) {
             tourUntil = tick + 180;
             const int next = (sim.heroes()[Hero].motion.region + 1) % sim.world().regionCount();
-            loading("TRAVELLING...");
+            loading("Travelling...");
             sim.teleport(Hero, next, sim.world().region(next).arrival);
         }
         for (int i = 0; i < due; i++) {
@@ -366,11 +467,9 @@ int main() {
         const Region& region = sim.world().region(hero.motion.region);
         int here = 0;
         for (const Enemy<S>& e : sim.enemies()) here += e.region == region.index && !e.dead ? 1 : 0;
-        for (int i = 0; i < 4; i++) screen.text(16, 16 + 10 * i, lines[i]);
-        const int life = O::floorToInt(hero.attr.health), maxLife = std::max(1, O::floorToInt(hero.attr.maxHealth));
-        const int mana = O::floorToInt(hero.attr.mana), maxMana = std::max(1, O::floorToInt(hero.attr.maxMana));
-        screen.bar(16, 212, std::clamp(life * 100 / maxLife, 0, 100), 6, {200, 40, 40});
-        screen.bar(16, 220, std::clamp(mana * 100 / maxMana, 0, 100), 6, {50, 80, 220});
+        hud.draw(screen, hudState.collect(controls.target(), tick), static_cast<uint32_t>(tick));
+        if (timings)
+            for (int i = 0; i < 3; i++) screen.text(16, 54 + 11 * i, lines[i]);
         drawTime = watch.elapsed();
         draws.add(drawTime);
         const unsigned primitives = static_cast<unsigned>(screen.bytesUsed());
@@ -388,11 +487,10 @@ int main() {
             }
             // Formatting text is slow, so only when there is something new to say.
             shownRegion = region.index;
-            snprintf(lines[0], sizeof lines[0], "%s", region.displayName.c_str());
-            snprintf(lines[1], sizeof lines[1], "TICK %u.%u MS  MAX %u.%u", ticks.average() / 1000, ticks.average() / 100 % 10, ticks.worst() / 1000,
+            snprintf(lines[0], sizeof lines[0], "Tick %u.%u ms, at most %u.%u", ticks.average() / 1000, ticks.average() / 100 % 10, ticks.worst() / 1000,
                      ticks.worst() / 100 % 10);
-            snprintf(lines[2], sizeof lines[2], "DRAW %u.%u MS  FPS %d  TICKS/S %u", draws.average() / 1000, draws.average() / 100 % 10, framesPerSecond, ticks.count());
-            snprintf(lines[3], sizeof lines[3], "HEAP %u KB  ENEMIES %d", static_cast<unsigned>(psx::heapUsed() / 1024), here);
+            snprintf(lines[1], sizeof lines[1], "Draw %u.%u ms, %d frames/s, %u ticks/s", draws.average() / 1000, draws.average() / 100 % 10, framesPerSecond, ticks.count());
+            snprintf(lines[2], sizeof lines[2], "Heap %u KB, %d enemies", static_cast<unsigned>(psx::heapUsed() / 1024), here);
             if (Tour) printf("[psx] region %d, %d enemies: tick %u us (max %u), draw %u us, %d fps, %u ticks/s, heap %u, peak %u, primitives %u, skipped %d\n", region.index,
                    here, ticks.average(), ticks.worst(), draws.average(), framesPerSecond, ticks.count(), static_cast<unsigned>(psx::heapUsed()),
                    static_cast<unsigned>(psx::heapPeak()), primitives, screen.skipped());

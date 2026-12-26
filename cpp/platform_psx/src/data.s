@@ -27,3 +27,7 @@ file data_models, "characters.bin"
 file data_scenery, "scenery.bin"
 .balign 4
 file data_textures, "textures.bin"
+
+# The letters (tools/psx_font.py).
+.balign 4
+file data_font, "font.bin"

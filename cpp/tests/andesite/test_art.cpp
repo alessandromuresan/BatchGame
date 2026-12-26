@@ -4,6 +4,8 @@
 #include <fstream>
 #include <iterator>
 
+#include "bg/font.hpp"
+#include "font_format.hpp"
 #include "model_format.hpp"
 #include "scenery_format.hpp"
 #include <doctest/doctest.h>
@@ -250,4 +252,36 @@ TEST_CASE("the PlayStation's scenery has every prop, in the renderer's order, an
                 for (uint8_t corner : psx::model::File::faces(*g)[f].corner) REQUIRE(corner < g->vertexTriples * 3);
         }
     }
+}
+
+TEST_CASE("the PlayStation's font has the PC's letters") {
+    std::ifstream in(std::string(ANDESITE_PSX_MODELS_DIR) + "/font.bin", std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(bytes.size() == sizeof(psx::font::File));
+    psx::font::File file;
+    std::memcpy(&file, bytes.data(), bytes.size());
+
+    using bg::ui::PixelFont;
+    const PixelFont& pc = PixelFont::builtin();
+    int different = 0;
+    for (int code = 32; code < 128; code++) {
+        const char c = static_cast<char>(code);
+        CAPTURE(code);
+        const int glyph = psx::font::index(c), cell = PixelFont::index(c);
+        CHECK(static_cast<int>(file.advance[glyph]) == pc.advance(c));
+        for (int y = 0; y < psx::font::CellHeight; y++)
+            for (int x = 0; x < psx::font::CellWidth; x++) {
+                const int px = glyph % psx::font::Columns * psx::font::CellWidth + x, py = glyph / psx::font::Columns * psx::font::CellHeight + y;
+                const uint8_t pair = file.pixels[(py * psx::font::Width + px) / 2];
+                const bool mine = ((px & 1) != 0 ? pair >> 4 : pair & 15) == 1; // 2 = shadow
+                bool theirs = false;
+                if (x < pc.inkWidth(c) && y < PixelFont::CellHeight) {
+                    const int ax = cell % PixelFont::Columns * PixelFont::CellWidth + pc.inkLeft(c) + x, ay = cell / PixelFont::Columns * PixelFont::CellHeight + y;
+                    theirs = pc.atlas().rgba[static_cast<size_t>(ay * pc.atlas().width + ax) * 4 + 3] != 0;
+                }
+                different += mine != theirs ? 1 : 0;
+            }
+    }
+    CHECK(different == 0);
+    for (char symbol : {psx::font::Cross, psx::font::Square, psx::font::Circle, psx::font::Triangle}) CHECK(static_cast<int>(file.advance[psx::font::index(symbol)]) == 8);
 }

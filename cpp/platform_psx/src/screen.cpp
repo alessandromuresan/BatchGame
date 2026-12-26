@@ -8,6 +8,7 @@ namespace {
 /// How the GPU mixes what is half-transparent. It goes by the last textured primitive: the floor's.
 constexpr int Additive = 1;
 constexpr int PageX = 640, PageY = 0, ColorsX = 640, ColorsY = 256;
+constexpr int FontX = 704, FontY = 0; // its colours are in the same row as the textures'
 
 /// 1 KB of memory inside the CPU: as fast as a register, almost.
 struct FastMemory {
@@ -31,7 +32,6 @@ void Screen::open() {
         b.draw.tpage = getTPage(0, Additive, PageX, PageY);
         b.draw.dtd = 1; // dithered: 15-bit colour shows its steps
     }
-    FntLoad(960, 0);
     gte::enable();
     gte::setScreen(Width / 2, Height / 2, 386); // 45 degrees across
     current_ = 0;
@@ -208,25 +208,87 @@ void Screen::group(const model::Group& group, bool flat) {
     next_ = next;
 }
 
-void Screen::text(int x, int y, const char* s) {
-    // One sprite per character, plus the texture page.
-    size_t length = 0;
-    while (s[length] != '\0') length++;
-    if (bytesUsed() + (length + 1) * sizeof(SPRT) > PrimitiveBytes) {
-        skipped_++;
-        return;
-    }
-    next_ = static_cast<uint8_t*>(FntSort(buffers_[current_].order, next_, x, y, s));
+void Screen::loadFont(const void* file) {
+    font_ = static_cast<const font::File*>(file);
+    const RECT pixels = {FontX, FontY, font::Width / 4, font::Height}, colors = {FontX, ColorsY, 16, 1};
+    LoadImage(&pixels, reinterpret_cast<const uint32_t*>(font_->pixels));
+    DrawSync(0);
+    LoadImage(&colors, reinterpret_cast<const uint32_t*>(font_->colors));
+    DrawSync(0);
 }
 
-void Screen::bar(int x, int y, int width, int height, Rgb color) {
+int Screen::textWidth(const char* s) const {
+    int width = 0;
+    for (; *s != '\0'; s++) width += font_->advance[font::index(*s)];
+    return width;
+}
+
+void Screen::text(int x, int y, const char* s, Rgb color, Align align, int scale) {
+    if (align != Align::Left) x -= textWidth(s) * scale / (align == Align::Center ? 2 : 1);
+    // The font's texture is multiplied by the colour, 128 = 1.
+    const uint32_t tint = static_cast<uint32_t>(color.r >> 1) | static_cast<uint32_t>(color.g >> 1) << 8 | static_cast<uint32_t>(color.b >> 1) << 16;
+    const uint32_t page = getTPage(0, Additive, FontX, FontY), clut = getClut(FontX, ColorsY);
+    auto xy = [](int px, int py) { return (static_cast<uint32_t>(px) & 0xFFFF) | static_cast<uint32_t>(py) << 16; };
+    for (; *s != '\0'; s++) {
+        const int glyph = font::index(*s), advance = font_->advance[glyph];
+        if (glyph != 0) { // not a space
+            const uint32_t u = static_cast<uint32_t>(glyph % font::Columns * font::CellWidth), v = static_cast<uint32_t>(glyph / font::Columns * font::CellHeight);
+            if (scale == 1) {
+                SPRT* p = allocate<SPRT>();
+                if (p == nullptr) return;
+                auto* w = reinterpret_cast<uint32_t*>(p);
+                w[1] = tint | 0x64000000;
+                w[2] = xy(x, y);
+                w[3] = u | v << 8 | clut << 16;
+                w[4] = xy(advance, font::GlyphHeight); // the glyph, its shadow included
+                link(w, 4, Overlay);
+            } else {
+                POLY_FT4* p = allocate<POLY_FT4>();
+                if (p == nullptr) return;
+                auto* w = reinterpret_cast<uint32_t*>(p);
+                const int right = x + advance * scale, bottom = y + font::GlyphHeight * scale;
+                const uint32_t u1 = u + static_cast<uint32_t>(advance), v1 = v + font::GlyphHeight;
+                w[1] = tint | 0x2C000000;
+                w[2] = xy(x, y);
+                w[3] = u | v << 8 | clut << 16;
+                w[4] = xy(right, y);
+                w[5] = u1 | v << 8 | page << 16;
+                w[6] = xy(x, bottom);
+                w[7] = u | v1 << 8;
+                w[8] = xy(right, bottom);
+                w[9] = u1 | v1 << 8;
+                link(w, 9, Overlay);
+            }
+        }
+        x += advance * scale;
+    }
+    // Sprites do not say which texture page they are on. Added last, so it comes before them.
+    DR_TPAGE* mode = allocate<DR_TPAGE>();
+    if (mode == nullptr) return;
+    auto* w = reinterpret_cast<uint32_t*>(mode);
+    w[1] = 0xE1000000 | page | 1u << 9; // dithering stays on
+    link(w, 1, Overlay);
+}
+
+void Screen::bar(int x, int y, int width, int height, Rgb color, int depth) {
     TILE* t = allocate<TILE>();
     if (t == nullptr) return;
     setTile(t);
     setRGB0(t, color.r, color.g, color.b);
     setXY0(t, x, y);
     setWH(t, width, height);
-    addPrim(buffers_[current_].order, t);
+    link(reinterpret_cast<uint32_t*>(t), 3, depth);
+}
+
+void Screen::wash(uint8_t r, uint8_t g, uint8_t b) {
+    TILE* t = allocate<TILE>();
+    if (t == nullptr) return;
+    setTile(t);
+    setSemiTrans(t, 1);
+    setRGB0(t, r, g, b);
+    setXY0(t, 0, 0);
+    setWH(t, Width, Height);
+    link(reinterpret_cast<uint32_t*>(t), 3, Overlay);
 }
 
 } // namespace psx

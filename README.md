@@ -130,7 +130,7 @@ Tested with MinGW-w64 GCC 12.2 (everything) and MSVC 19.52 (engine, game and tes
 ### PlayStation 1 (`cpp/platform_psx/`)
 
 A test disc that runs the real Andesite simulation on a PlayStation 1, with low-poly animated
-characters and scenery, and shows how long a tick takes and how much memory is used. It needs [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK)
+characters and scenery, and can show how long a tick takes and how much memory is used. It needs [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK)
 0.24 (its release includes the compiler), and makes `andesite.bin` and `andesite.cue`:
 
 ```sh
@@ -138,7 +138,8 @@ cmake -S cpp/platform_psx -B cpp/build-psx -G Ninja -DCMAKE_BUILD_TYPE=Release -
 cmake --build cpp/build-psx
 ```
 
-D-pad: walk. Cross: attack the nearest enemy. Square, Circle, Triangle, L1: skills. Select: next region.
+D-pad: walk. Cross: attack the nearest enemy. Square, Circle, Triangle: skills. Select: next region.
+L2: timings and memory on the screen.
 Until a button is pressed the hero cannot die. `-DANDESITE_TOUR=ON` makes a disc that plays by itself,
 three seconds in every region, and logs the timings to the debug console.
 
@@ -161,6 +162,10 @@ three seconds in every region, and logs the timings to the debug console.
 - **Effects.** `src/effects.cpp` draws projectiles, spells, impacts and the boss's charge warning as light:
   untextured primitives that the GPU adds to what is behind them. Kinds, sizes and timing are the PC's;
   the charge lane also fills up to show how much time is left.
+- **Display.** `src/hud.cpp` shows what the PC's does, by its rules: life, mana, experience, the skills with
+  their cooldowns, the boss's life or that of the enemy an attack would go to, and messages. Wounded
+  enemies also have a small bar over them, as a pad has no pointer to ask with. `tools/psx_font.py`
+  turns the engine's font (`engine/src/font.cpp`) into `models/font.bin`; run it after changing a letter.
 - The disc runs at 60 frames a second, or at a steady 30 (two ticks each) when a frame needs longer.
 - The tuning JSON is embedded in the executable; `GameData::parse` reads it without a file system.
 

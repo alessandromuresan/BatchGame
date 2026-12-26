@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "font_format.hpp"
 #include "gte.hpp"
 #include "model_format.hpp"
 
@@ -53,8 +54,17 @@ public:
     void box(int x, int y, int bottom, int halfX, int halfY, int height, Rgb color, int dirX = 4096, int dirY = 0);
     /// One rigid part of a model, with the camera and the lights set for it. `flat`: lying on the ground.
     void group(const model::Group& group, bool flat = false);
-    void text(int x, int y, const char* s);
-    void bar(int x, int y, int width, int height, Rgb color);
+
+    // Over the picture. What is drawn first is on top.
+    static constexpr int Overlay = -1, UnderOverlay = 0;
+    enum class Align { Left, Center, Right };
+    void loadFont(const void* file); // font_format.hpp; before any text
+    /// One line, `x` being its left end, middle or right end.
+    void text(int x, int y, const char* s, Rgb color = {255, 255, 255}, Align align = Align::Left, int scale = 1);
+    int textWidth(const char* s) const;
+    void bar(int x, int y, int width, int height, Rgb color, int depth = Overlay);
+    /// Adds a colour to the whole picture.
+    void wash(uint8_t r, uint8_t g, uint8_t b);
 
     size_t bytesUsed() const { return static_cast<size_t>(next_ - buffers_[current_].primitives); }
     int skipped() const { return skipped_; } // primitives that did not fit
@@ -70,6 +80,7 @@ private:
     };
 
     static int slotOf(int depth) {
+        if (depth == Overlay) return 0;
         if (depth >= GlowOnGround) return Depths - 1 - (Ground - depth);
         const int slot = depth / 4;
         return slot < 1 ? 1 : slot < Depths - 4 ? slot : Depths - 4;
@@ -93,6 +104,7 @@ private:
     int current_ = 0;
     uint8_t* next_ = nullptr;
     int skipped_ = 0;
+    const font::File* font_ = nullptr;
 };
 
 } // namespace psx
