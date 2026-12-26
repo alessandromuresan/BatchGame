@@ -62,6 +62,7 @@ public:
     /// One line, `x` being its left end, middle or right end.
     void text(int x, int y, const char* s, Rgb color = {255, 255, 255}, Align align = Align::Left, int scale = 1);
     int textWidth(const char* s) const;
+    void line(const gte::ScreenPoint& a, const gte::ScreenPoint& b, Rgb color, int depth = Overlay);
     void bar(int x, int y, int width, int height, Rgb color, int depth = Overlay);
     /// Adds a colour to the whole picture.
     void wash(uint8_t r, uint8_t g, uint8_t b);

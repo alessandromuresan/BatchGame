@@ -138,8 +138,8 @@ cmake -S cpp/platform_psx -B cpp/build-psx -G Ninja -DCMAKE_BUILD_TYPE=Release -
 cmake --build cpp/build-psx
 ```
 
-D-pad: walk. Cross: attack the nearest enemy. Square, Circle, Triangle: skills.
-R1: pick up, talk. L1 and one of the four: drink from the belt. Start: items, character, saving and leaving.
+D-pad: walk. Cross: attack the nearest enemy, walking up to it (hold to go on). Square, Circle, Triangle: skills.
+R1: pick up, talk, walking there. Select: the map. L1 and one of the four: drink from the belt. Start: items, character, saving and leaving.
 For testing, L2: timings and memory on the screen; L2 held and Select: the next region.
 Until a button is pressed the hero cannot die. `-DANDESITE_TOUR=ON` makes a disc that plays by itself,
 three seconds in every region, and logs the timings to the debug console.
@@ -170,6 +170,10 @@ three seconds in every region, and logs the timings to the debug console.
 - **Menus.** `src/menus.cpp` has the inventory, the character and the shop, with a cursor in place of the
   pointer. The game stands still while one is open; what they ask for goes to the simulation as the same
   requests (`ClientRequest`) the PC sends.
+- **Controls.** `src/controls.cpp` steers by hand and walks up to a target by the PC controller's rules.
+  It looks for a way around obstacles on a small piece of the navigation grid: the whole region would
+  take longer than a frame.
+- **Map.** `src/automap.cpp` draws the walls of what the hero has seen, the portals and the people.
 - **Saving.** `src/card.cpp` keeps three characters on the memory card in slot 1, in the PC's save format.
   Each has two copies with checksums and a save replaces the older, so a card pulled out while it is
   written loses one save at most. The game saves on travelling, on leaving and from the menu.

@@ -152,6 +152,17 @@ void Screen::glowLine(const gte::ScreenPoint& a, const gte::ScreenPoint& b, uint
     link(w, 4, depth);
 }
 
+void Screen::line(const gte::ScreenPoint& a, const gte::ScreenPoint& b, Rgb color, int depth) {
+    if (outside(a, b, a, b)) return;
+    LINE_F2* p = allocate<LINE_F2>();
+    if (p == nullptr) return;
+    auto* w = reinterpret_cast<uint32_t*>(p);
+    w[1] = static_cast<uint32_t>(color.r | color.g << 8 | color.b << 16) | 0x40000000;
+    w[2] = *reinterpret_cast<const uint32_t*>(&a);
+    w[3] = *reinterpret_cast<const uint32_t*>(&b);
+    link(w, 3, depth);
+}
+
 void Screen::quad(const gte::ScreenPoint& a, const gte::ScreenPoint& b, const gte::ScreenPoint& c, const gte::ScreenPoint& d, Rgb color, int slot) {
     if (outside(a, b, c, d)) return;
     POLY_F4* p = allocate<POLY_F4>();

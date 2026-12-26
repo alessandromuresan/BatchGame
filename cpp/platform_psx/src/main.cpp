@@ -2,10 +2,11 @@
 // memory; low-poly characters and scenery.
 //
 //   d-pad                          walk
-//   Cross                          primary attack (the nearest enemy)
+//   Cross                          primary attack on the nearest enemy, walking up to it
 //   Square, Circle, Triangle       skills
 //   L1 and one of the four         drink from the belt
-//   R1                             pick up, talk
+//   R1                             pick up, talk, walking there
+//   Select                         the map
 //   Start                          items, character, saving and leaving
 //
 // For testing:
@@ -19,9 +20,11 @@
 #include <string>
 #include <vector>
 
+#include "automap.hpp"
 #include "camera.hpp"
 #include "card.hpp"
 #include "characters.hpp"
+#include "controls.hpp"
 #include "director.hpp"
 #include "directions.hpp"
 #include "effects.hpp"
@@ -59,110 +62,16 @@ using O = bg::ScalarOps<S>;
 using psx::Hero;
 using psx::Pad;
 using psx::Simulation;
+using psx::BeltButton;
 using psx::Direction;
 using psx::directions;
+using psx::FaceButtons;
 using psx::Rgb;
+using psx::Tour;
+using psx::Usable;
+using psx::UseButton;
 
-#if defined(ANDESITE_TOUR)
-constexpr bool Tour = true; // plays by itself, three seconds in every region, and logs the timings
-#else
-constexpr bool Tour = false;
-#endif
 constexpr uint32_t TourSeed = 1337;
-constexpr int FaceButtons[] = {PAD_CROSS, PAD_SQUARE, PAD_CIRCLE, PAD_TRIANGLE};
-constexpr int BeltButton = PAD_L1, UseButton = PAD_R1;
-
-/// The pad as a hero command. The camera looks along (1, 1), so "up" walks that way.
-class Controls {
-public:
-    HeroCommand build(const Pad& pad, const Simulation& sim) {
-        const HeroState<S>& hero = sim.heroes()[Hero];
-        const int up = pad.held(PAD_UP) - pad.held(PAD_DOWN), right = pad.held(PAD_RIGHT) - pad.held(PAD_LEFT);
-        HeroCommand c;
-        c.moveX = static_cast<int16_t>((up - right) * 512);
-        c.moveY = static_cast<int16_t>((up + right) * 512);
-        c.travelSeq = hero.motion.travelSeq;
-
-        for (int slot = 0; slot < MaxHeroSlots; slot++) {
-            if (!((pad.held(FaceButtons[slot]) && !pad.held(BeltButton)) || Tour) || hero.cooldowns[static_cast<size_t>(slot)] > 0) continue;
-            seq_++;
-            slot_ = static_cast<uint8_t>(slot);
-            break;
-        }
-        c.abilitySeq = seq_;
-        c.ability = slot_;
-        aim(sim, hero, &c, Tour ? 30000 : 1100);
-        target_ = c.targetEntity;
-        if (Tour) {
-            const Point at = Motion<S>::toPoint(hero.motion.position);
-            c.moveX = static_cast<int16_t>(std::clamp(c.targetX - at.x, -1024, 1024));
-            c.moveY = static_cast<int16_t>(std::clamp(c.targetY - at.y, -1024, 1024));
-        }
-        return c;
-    }
-    /// The enemy an attack would go to: its id + 1, or 0.
-    uint16_t target() const { return target_; }
-
-private:
-    /// At the nearest living enemy within `reach` (what the screen shows), or straight ahead.
-    static void aim(const Simulation& sim, const HeroState<S>& hero, HeroCommand* c, int reach) {
-        const Point at = Motion<S>::toPoint(hero.motion.position);
-        const Enemy<S>* best = nullptr;
-        int bestDistance = reach * reach;
-        for (const Enemy<S>& e : sim.enemies()) {
-            if (e.dead || e.region != hero.motion.region) continue;
-            const Point p = Motion<S>::toPoint(e.position);
-            const int dx = p.x - at.x, dy = p.y - at.y;
-            if (std::abs(dx) > reach || std::abs(dy) > reach) continue;
-            const int distance = dx * dx + dy * dy;
-            if (distance >= bestDistance) continue;
-            best = &e;
-            bestDistance = distance;
-        }
-        Point target;
-        if (best != nullptr) {
-            target = Motion<S>::toPoint(best->position);
-            c->targetEntity = static_cast<uint16_t>(best->id + 1);
-        } else {
-            const Direction dir = directions.of(hero.motion.facing);
-            target = {at.x + (dir.x * 500 >> 12), at.y + (dir.y * 500 >> 12)};
-        }
-        c->targetX = static_cast<int16_t>(std::clamp(target.x, 0, Config::MaxRegionSize));
-        c->targetY = static_cast<int16_t>(std::clamp(target.y, 0, Config::MaxRegionSize));
-    }
-
-    uint8_t seq_ = 0, slot_ = 0;
-    uint16_t target_ = 0;
-};
-
-/// What R1 would do: talk to someone, or pick up the nearest thing in reach (gold needs no button).
-struct InReach {
-    int npc = -1, item = -1; // an index of npcs(), the id of a ground item
-
-    static InReach of(const Simulation& sim) {
-        InReach r;
-        const HeroState<S>& hero = sim.heroes()[Hero];
-        if (!hero.alive()) return r;
-        const Point at = Motion<S>::toPoint(hero.motion.position);
-        auto distance = [at](Point p) {
-            const int dx = std::abs(p.x - at.x), dy = std::abs(p.y - at.y);
-            return dx > 5000 || dy > 5000 ? INT32_MAX : dx * dx + dy * dy;
-        };
-        auto square = [](int v) { return v * v; };
-        if (sim.world().region(hero.motion.region).kind == RegionKind::Hub)
-            for (size_t i = 0; i < sim.npcs().size(); i++) {
-                const Npc& n = sim.npcs()[i];
-                if (n.vendor && distance(n.position) <= square(static_cast<int>(roundNum(sim.data().npcs()[static_cast<size_t>(n.def)].talkRange)))) r.npc = static_cast<int>(i);
-            }
-        int best = square(static_cast<int>(roundNum(sim.data().items().pickupRange)) + ItemTuning::PickupSlack);
-        for (const GroundItem& g : sim.groundItems())
-            if (g.region == hero.motion.region && g.item.kind != ItemKind::Gold && distance(g.position) < best) {
-                best = distance(g.position);
-                r.item = g.id;
-            }
-        return r;
-    }
-};
 
 /// Draws a region around the hero. Everything is relative to the hero: the GTE's coordinates are 16-bit.
 class View {
@@ -243,7 +152,7 @@ public:
     }
 
     /// The names of people and of what lies on the ground, those at the bottom first; others move up.
-    void drawLabels(psx::Screen& screen, InReach reach) {
+    void drawLabels(psx::Screen& screen, Usable reach) {
         std::sort(labels_, labels_ + labelCount_, [](const Label& a, const Label& b) { return a.at.y > b.at.y; });
         for (int i = 0; i < labelCount_; i++) {
             Label& l = labels_[i];
@@ -531,7 +440,8 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
 
     View view;
     view.load(data, look);
-    Controls controls;
+    psx::Controls controls;
+    psx::Automap automap;
     psx::Hud hud;
     HudState hudState(sim, look);
     psx::Menus menus(sim, look);
@@ -570,14 +480,21 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
             menus.update(pad);
             if (!menus.isOpen()) pad.ignoreHeld();
         } else if (pad.pressed(PAD_START)) {
+            controls.stop();
             menus.open(psx::Menus::Page::Inventory);
         } else if (pad.pressed(UseButton)) {
-            const InReach reach = InReach::of(sim);
-            if (reach.npc >= 0) menus.openShop(reach.npc);
-            else if (reach.item >= 0) sim.request(Hero, {ClientMessage::PickUp, 0, static_cast<uint32_t>(reach.item)});
+            controls.goTo(Usable::nearest(sim));
+        } else if (pad.pressed(PAD_SELECT) && !pad.held(PAD_L2)) {
+            automap.toggle();
         } else if (pad.held(BeltButton)) {
             for (int i = 0; i < MaxHeroSlots; i++)
                 if (pad.pressed(FaceButtons[i])) sim.request(Hero, {ClientMessage::UsePotion, static_cast<uint8_t>(i), 0});
+        }
+        if (!menus.isOpen()) {
+            controls.read(pad, sim);
+            const Usable there = controls.arrived(sim);
+            if (there.npc >= 0) menus.openShop(there.npc);
+            else if (there.item >= 0) sim.request(Hero, {ClientMessage::PickUp, 0, static_cast<uint32_t>(there.item)});
         }
         if (endingAt != 0 && clock() >= endingAt && !menus.isOpen()) {
             endingAt = 0;
@@ -601,7 +518,7 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
             travelled = false;
         }
         for (int i = 0; i < due; i++) {
-            const bg::PlayerInput<HeroCommand> input[] = {{Hero, sim.sanitize(controls.build(pad, sim))}};
+            const bg::PlayerInput<HeroCommand> input[] = {{Hero, sim.sanitize(controls.build(sim))}};
             watch.start();
             sim.tick(++tick, input);
             tickTime = watch.elapsed();
@@ -615,6 +532,7 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
         view.draw(screen, sim, due);
         const HeroState<S>& hero = sim.heroes()[Hero];
         const Region& region = sim.world().region(hero.motion.region);
+        automap.reveal(region, Motion<S>::toPoint(hero.motion.position));
         int here = 0;
         for (const Enemy<S>& e : sim.enemies()) here += e.region == region.index && !e.dead ? 1 : 0;
         if (menus.isOpen()) {
@@ -622,7 +540,8 @@ void play(const GameData& data, const psx::ItemLook& look, const psx::Choice& ch
             menus.draw(screen);
         } else {
             hud.draw(screen, hudState.collect(controls.target(), tick, pad.held(BeltButton)), clock());
-            view.drawLabels(screen, InReach::of(sim));
+            if (automap.isOpen()) automap.draw(screen, sim);
+            else view.drawLabels(screen, Usable::nearest(sim));
         }
         if (timings)
             for (int i = 0; i < 3; i++) screen.text(16, 54 + 11 * i, lines[i]);
